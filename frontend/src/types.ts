@@ -71,10 +71,12 @@ export type TaskIn = Omit<Task, 'id' | 'created_at' | 'updated_at' | 'prep_eff'>
 export interface PulseDiscipline {
   id: string
   name: string
+  short: string // как назвать, если создавать новую
   kms: number // сколько работ СДО нашёл Пульс
   ctl: number // текущий контроль
   url: string // курс СДО
-  link: string // auto, skip или id своей дисциплины
+  link: string // '' — ещё не выбрано, skip или id своей дисциплины
+  suggest: string // что предложить: new или id похожей дисциплины
 }
 
 /** Подключение к Пульсу МИРЭА: вход, автосинхронизация и что уже связано. */
@@ -91,6 +93,7 @@ export interface PulseState {
   subjects: number // сколько дисциплин связано
   kms: number // сколько КМ связано
   disciplines: PulseDiscipline[] // что видел Пульс в прошлый раз
+  hidden_kms: number // удалённые работы СДО
 }
 
 export interface Party { awards: string[]; closed: number[] }

@@ -101,8 +101,8 @@ export const useData = defineStore('data', () => {
     await saveTask({ ...taskBody(t), done: !t.done }, t.id)
     const km = kms.value.find((k) => k.id === t.km_id)
     if (!km) return
-    // КМ не отмечаем сами: баллов может не быть. Предлагаем одним нажатием
-    if (!t.done && km.status === 'open') useUi().toast(`КМ «${km.title}» ещё открыта. Сдана?`, { label: 'Сдана', run: () => saveKm({ ...kmBody(km), status: 'done' }, km.id) })
+    // КМ не отмечаем сами: открываем её, чтобы выбрать статус и вписать баллы
+    if (!t.done && km.status === 'open') useUi().open('kmForm', { subjectId: km.subject_id, id: km.id, preset: 'done' })
     else if (t.done && km.status === 'done' && km.got === null) await saveKm({ ...kmBody(km), status: 'open' }, km.id)
   }
 

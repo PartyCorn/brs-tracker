@@ -60,10 +60,12 @@ Restart=always
 
 - Вход: «Настройки» → «Пульс МИРЭА», логин и пароль МИРЭА; если SSO просит код, он уходит на почту. Пароль не хранится, в базе лежит только зашифрованная сессия, и она обновляется сама при каждой синхронизации.
 - Синхронизация: сразу после входа, по кнопке и фоном раз в `every_min` минут (шаг `pulse_sync.tick` в `scheduler.py`, один процесс uvicorn).
-- Связывание: дисциплина — по `pulse_id`, потом по названию; КМ — по идентификатору модуля СДО, потом по названию. Новых дисциплин и КМ Пульс создаёт столько, сколько нашёл; баллы дисциплин можно не обновлять (`scores`). У каждой дисциплины Пульса в шторке можно выбрать свою дисциплину или «Не трогать» (`PulseAccount.links`, эндпоинт `POST /api/pulse/link`); что видел Пульс в прошлый раз — в `PulseAccount.last_seen`.
+- Сопоставление: пока человек не выбрал для дисциплины Пульса «связать со своей», «создать новую» или «не синхронизировать» (`PulseAccount.links`, `POST /api/pulse/resolve`), ничего не переносится.
+- КМ: по идентификатору модуля СДО, затем по названию и баллам (`backend/app/pulse_match.py`); новые добавляются по алфавиту. Удалённые человеком не возвращаются (`POST /api/pulse/restore-kms`). Что видел Пульс в прошлый раз — в `PulseAccount.last_seen`.
+- Название новой дисциплины сокращается, если значимых слов 4 и больше («АВМиС»). Отображение названий не меняется.
 - Вид контроля (ЭКЗ/ЗД/ЗАЧ), текущий контроль (`Subject.pulse_ctl`) и ссылки на СДО (`Subject.pulse_url`, `Km.pulse_url`) берутся из Пульса: вид — из плана семестра (`eppControlActionTypes`), ссылки — из курса дисциплины.
 - Оценка изменилась → push (`push_changes`) с понятным текстом: «Вам оценили работу» или «Балл изменился», первая синхронизация считается переносом и молчит.
-- Клиент: `backend/app/pulse.py` поверх вендоренной библиотеки `backend/pymirea` (github.com/muskhnv/pymirea, gRPC-Web и вход через SSO). Связывание и diff: `backend/app/pulse_sync.py`, эндпоинты: `backend/app/routers/pulse.py`, шторка: `frontend/src/components/PulseSheet.vue`, короткие названия и фамилии: `frontend/src/lib/names.ts`.
+- Клиент: `backend/app/pulse.py` поверх библиотеки `pymirea` (github.com/muskhnv/pymirea, ставится через `requirements.txt`, копии в проекте нет). Связывание: `backend/app/pulse_sync.py` и `pulse_match.py`, эндпоинты: `backend/app/routers/pulse.py`, шторка: `frontend/src/components/PulseSheet.vue`.
 
 ## Разработка
 
@@ -85,7 +87,7 @@ cd backend && pytest                             # тесты API, напоми�
 
 - `backend/app/models.py`, `schemas.py`: таблицы и формы API.
 - `backend/app/routers/`: эндпоинты (`auth.py`, `data.py`, `notify.py`, `pulse.py`).
-- `backend/app/pulse.py`, `pulse_sync.py`: вход в Пульс, выгрузка баллов и связывание с дисциплинами. `backend/pymirea/`: вендоренная библиотека для Пульса.
+- `backend/app/pulse.py`, `pulse_sync.py`: вход в Пульс, выгрузка баллов и связывание с дисциплинами.
 - `backend/app/prep.py`: автоопределение большой работы. `backend/app/reminders.py`: правила, о чём и когда напоминать. `scheduler.py`: проверка раз в минуту. `push.py`: отправка.
 - `frontend/src/config.ts`: константы БРС (максимумы баллов, пороги оценок, цвета шкалы).
 - `frontend/src/lib/calc.ts`: расчёт допуска 75%, целей и статусов.

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { BadgeCheck, ExternalLink } from 'lucide-vue-next'
 import { computed, reactive, ref } from 'vue'
 import { calcSubject } from '@/lib/calc'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
@@ -15,7 +16,7 @@ import { useUi } from '@/stores/ui'
 import { shortName } from '@/lib/names'
 import type { Km, KmIn, KmStatus } from '@/types'
 
-const p = defineProps<{ subjectId: number; id?: number }>()
+const p = defineProps<{ subjectId: number; id?: number; preset?: KmStatus }>()
 const data = useData()
 const ui = useUi()
 const old = data.kms.find((k) => k.id === p.id)
@@ -25,6 +26,7 @@ const form = reactive<KmIn>(
         prep: 'auto', lead: null, retake: false,
         pos: Math.max(-1, ...data.kms.filter((k) => k.subject_id === p.subjectId).map((k) => k.pos)) + 1 },
 )
+if (old && p.preset) form.status = p.preset
 const createTask = reactive({ on: false })
 const statuses = [{ value: 'open', label: 'Не сдано' }, { value: 'wait', label: 'Проверка' }, { value: 'done', label: 'Сдано' }, { value: 'missed', label: 'Пропуск' }]
 
@@ -79,6 +81,17 @@ async function remove() {
       <NumberField v-model="form.min_points" label="Проходной балл" hint="ниже него баллы не засчитываются" />
       <NumberField v-model="form.got" :label="form.status === 'wait' ? 'Ожидаю' : 'Получено'" :hint="form.status === 'wait' ? 'сколько должны поставить' : 'пусто, пока нет оценки'" />
     </FormGroup>
+    <section v-if="old && (old.grader || old.feedback || old.pulse_url)" class="card check">
+      <div v-if="old.grader" class="who">
+        <BadgeCheck :size="22" class="seal" />
+        <div>
+          <b>{{ shortName(old.grader) }}</b>
+          <small>оценил(а)<template v-if="checked"> · {{ checked }}</template></small>
+        </div>
+      </div>
+      <p v-if="old.feedback" class="fb">{{ old.feedback }}</p>
+      <a v-if="old.pulse_url" class="sdo" :href="old.pulse_url" target="_blank" rel="noreferrer">Открыть работу в СДО<ExternalLink :size="16" /></a>
+    </section>
     <FormGroup title="Статус" hint="Проверка: работа сдана, оценки ещё нет."><Segmented :model-value="form.status" :options="statuses" @update:model-value="form.status = $event as KmStatus" /></FormGroup>
     <p v-if="warn" class="warn" :class="{ lost: warn.lost }">{{ warn.text }}<template v-if="warn.lost"> Если работу можно переписать, включи «Можно переписать» ниже.</template></p>
     <FormGroup v-if="failing" title="Пересдача"><ToggleRow v-model="form.retake" label="Можно переписать" hint="заваленное не считается потерянным, пока есть шанс пересдать" /></FormGroup>
@@ -94,26 +107,20 @@ async function remove() {
       <ToggleRow v-model="form.counts" label="Учитывать в допуске 75%" />
       <ToggleRow v-if="!id" v-model="createTask.on" label="Создать задачу" hint="один день в «Заданиях»: мой дедлайн или срок сдачи" />
     </FormGroup>
-    <FormGroup v-if="old && (old.grader || old.feedback || old.pulse_url)" class="pulse" title="Проверка в Пульсе">
-      <div v-if="old.grader" class="row"><span class="lb">Проверил</span><span class="val">{{ shortName(old.grader) }}<small v-if="checked"> · {{ checked }}</small></span></div>
-      <template v-if="old.feedback">
-        <div class="row"><span class="lb">Комментарий</span></div>
-        <p class="fb">{{ old.feedback }}</p>
-      </template>
-      <a v-if="old.pulse_url" class="btn block sdo" :href="old.pulse_url" target="_blank" rel="noreferrer">Показать в СДО</a>
-    </FormGroup>
     <button v-if="id" class="btn danger block del" @click="remove">Удалить КМ</button>
   </BottomSheet>
 </template>
 
 <style scoped>
 .del { margin-top: 1.4rem; }
-/* значение проверяющего идёт под подписью на всю ширину: места слева хватает */
-.pulse .row { display: block; }
-.pulse .lb { display: block; color: var(--muted); font-size: .85rem; }
-.pulse .val { display: block; margin-left: 0; text-align: left; word-break: break-word; }
-.pulse .fb { padding: 0 .2rem .6rem; font-size: .9rem; color: var(--muted); white-space: pre-wrap; }
-.pulse .sdo { display: flex; align-items: center; justify-content: center; gap: .4rem; margin-top: .3rem; color: var(--primary); text-decoration: none; font-weight: 600; }
+.check { margin-top: 1.2rem; }
+.who { display: flex; align-items: center; gap: .75rem; padding: .8rem 1rem; }
+.who b { display: block; font-weight: 600; }
+.who small { display: block; font-size: .78rem; }
+.seal { flex: none; color: var(--ok); }
+.fb { margin: 0; padding: .7rem 1rem; font-size: .9rem; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.sdo { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .8rem 1rem; color: var(--primary); font-weight: 600; text-decoration: none; }
+.check > * + * { border-top: 1px solid var(--line); }
 .warn { margin: 1rem 0 0; padding: .75rem .9rem; border-radius: 1rem; font-size: .9rem; background: color-mix(in srgb, var(--warn) 16%, var(--surface)); }
 .warn.lost { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); }
 </style>

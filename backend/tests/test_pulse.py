@@ -68,7 +68,14 @@ def test_pulse_sync(monkeypatch):
             acc = db.query(PulseAccount).filter_by(user_id=uid).one()
             res = asyncio.run(pulse_sync.sync_account(db, acc, send=lambda *a, **k: sent.append(a) or 1))
 
-        assert res["new_subjects"] == 0 and res["updated_kms"] >= 1
+        assert res["pending"] == 1 and res["kms"] == 0  # без выбора ничего не переносим
+        seen = c.get("/api/pulse").json()["disciplines"][0]
+        assert seen["link"] == "" and seen["suggest"] == str(s["id"])
+        c.post("/api/pulse/resolve", json={"choices": [{"id": seen["id"], "link": str(s["id"])}]})
+        with SessionLocal() as db:
+            acc = db.query(PulseAccount).filter_by(user_id=uid).one()
+            res = asyncio.run(pulse_sync.sync_account(db, acc, send=lambda *a, **k: sent.append(a) or 1))
+        assert res["pending"] == 0 and res["updated_kms"] == 1
         d = c.get("/api/data").json()
         sub = next(x for x in d["subjects"] if x["name"] == "Физика")
         assert sub["pulse_id"].startswith("1111") and sub["pulse_ctl"] == 12
@@ -97,7 +104,7 @@ def test_pulse_sync(monkeypatch):
 
         # запретили синхронизировать дисциплину — при следующей синхронизации она отвязается
         did = st["disciplines"][0]["id"]
-        st = c.post("/api/pulse/link", json={"id": did, "link": "skip"}).json()
+        st = c.post("/api/pulse/resolve", json={"choices": [{"id": did, "link": "skip"}]}).json()
         assert st["disciplines"][0]["link"] == "skip"
         with SessionLocal() as db:
             acc = db.query(PulseAccount).filter_by(user_id=uid).one()

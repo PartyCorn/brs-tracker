@@ -5,7 +5,6 @@ import { GOAL_LABEL, TOTAL } from '@/config'
 import { r2, type Stats } from '@/lib/calc'
 import { daysFromToday, fmtDue } from '@/lib/dates'
 import { subjectColor } from '@/lib/events'
-import { abbr } from '@/lib/names'
 import { useData } from '@/stores/data'
 import { useUi } from '@/stores/ui'
 import type { Subject } from '@/types'
@@ -30,7 +29,7 @@ const dueTone = computed(() => {
       <CircleCheck v-if="stats.secured" :size="20" class="ok" />
       <Flame v-else-if="stats.hot || stats.tone === 'bad'" :size="20" class="bad" />
     </div>
-    <h3>{{ abbr(subject.name) }}</h3>
+    <h3>{{ subject.name }}</h3>
     <div class="bottom">
       <span v-if="stats.due && !stats.secured" class="chip" :class="dueTone"><Clock :size="12" />{{ fmtDue(stats.due) }}</span>
       <span v-else-if="stats.examLeft" class="chip warn">{{ stats.examLeft }}</span>

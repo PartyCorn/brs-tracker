@@ -1,14 +1,12 @@
-"""Связывает баллы Пульса с дисциплинами и КМ и слает push, когда появляется оценка.
+"""Переносит данные Пульса в базу и шлёт push, когда появляется оценка.
 
-Дисциплины ищутся сначала по уже проставленной связи, потом по названию —
-чтобы не плодить дубли. Работы СДО прикрепляются к своим КМ по идентификатору
-модуля, а если КМ создана руками — по совпадающему названию. У каждой дисциплины
-Пульса можно вручную выбрать свою дисциплину или запретить синхронизацию.
+Дисциплина Пульса синхронизируется, только когда человек решил, что с ней делать:
+связать со своей, создать новую или не трогать (PulseAccount.links). Работы СДО
+редактируют уже заведённые КМ (по связи, названию и баллам), новые добавляются по алфавиту.
 """
 import asyncio
 import json
 import logging
-import re
 import threading
 from datetime import date, timedelta
 
@@ -17,16 +15,21 @@ from sqlalchemy.orm import Session
 
 from . import pulse, push
 from .db import SessionLocal
-from .models import Km, NotifPrefs, PulseAccount, PushSub, Subject
+from .models import Km, NotifPrefs, PulseAccount, PushSub, Subject, Task
+from .pulse_match import match_kms, natural_key, plain_text, same_work
 from .security import utcnow
 
 log = logging.getLogger("brs.pulse.sync")
 _lock = threading.Lock()  # один запрос на синхронизацию за раз: и фоновый, и ручной
 
 
-def _norm(text: str) -> str:
-    """Название для сравнения: регистр, пробелы, ё и всё в скобках не мешают."""
-    return re.sub(r"[\(\[].*$", "", " ".join((text or "").split()).lower()).strip().replace("ё", "е")
+def load_links(account: PulseAccount) -> dict:
+    """{id дисциплины: "id своей" | "skip", "km:<модуль СДО>": "skip"}"""
+    return json.loads(account.links) if account.links else {}
+
+
+def load_seen(account: PulseAccount) -> list[dict]:
+    return json.loads(account.last_seen) if account.last_seen else []
 
 
 def _pts(value: float | None) -> str:
@@ -52,17 +55,17 @@ def fill_km(km: Km, pk: pulse.PulseKm, today: date) -> None:
     if pk.max_points and pk.max_points > 0:
         km.max_points = round(pk.max_points, 2)
     if pk.due:
-        single = km.window_start and km.window_start == km.window_end
+        single = not km.window_start or km.window_start == km.window_end
         km.window_end = pk.due
         # одна дата срока значит один день: подтягиваем и начало окна
-        if single or (km.window_start and km.window_start > pk.due):
+        if single or km.window_start > pk.due:
             km.window_start = pk.due
     if pk.grader:
         km.grader = pk.grader[:120]
     if pk.checked_at:
         km.checked_at = pk.checked_at
     if pk.feedback:
-        km.feedback = pk.feedback[:4000]
+        km.feedback = plain_text(pk.feedback)[:4000]
     if pk.got is not None:
         km.got = round(pk.got, 2)
         km.status = "done"
@@ -71,93 +74,160 @@ def fill_km(km: Km, pk: pulse.PulseKm, today: date) -> None:
         if km.status in ("open", "missed"):  # сдано, но оценки ещё нет
             km.status = "wait"
             km.wait_since = km.wait_since or today
-    elif pk.due and pk.due < today and km.status == "open":
-        km.status = "missed"  # срок прошёл, в Пульсе работы нет
+
+
+def _task_dates(km: Km) -> tuple:
+    return (km.deadline, km.deadline) if km.deadline else (km.window_start, km.window_end)
+
+
+def _sync_tasks(db: Session, km: Km, old_status: str, old_dates: tuple) -> None:
+    """Задачи, привязанные к КМ, идут за её сроком и сдачей — как при правке в приложении."""
+    for task in db.scalars(select(Task).where(Task.km_id == km.id)).all():
+        if (task.start, task.deadline) == old_dates:
+            task.start, task.deadline = _task_dates(km)
+        if km.status != old_status and km.status in ("done", "wait"):
+            task.done = True
+
+
+def _untouched(db: Session, km: Km) -> bool:
+    """КМ, в которую человек ничего своего не добавил: её можно слить без потерь."""
+    return (not km.deadline and not km.min_points and km.counts and not km.retake
+            and db.scalar(select(Task.id).where(Task.km_id == km.id).limit(1)) is None)
+
+
+def _sync_kms(db: Session, uid: int, subject: Subject, works: list, links: dict) -> tuple[list, int, int, int]:
+    """Работы СДО одной дисциплины → КМ. Возвращает (пары КМ/прежняя оценка, новых, обновлено, слито)."""
+    works = [pk for pk in works if links.get("km:" + pk.module_id) != "skip"]
+    everything = db.scalars(select(Km).where(Km.user_id == uid).order_by(Km.pos, Km.id)).all()
+    linked = {k.pulse_id: k for k in everything if k.pulse_id}
+    own = [k for k in everything if k.subject_id == subject.id and not k.pulse_id]
+    last_pos = max((k.pos for k in everything if k.subject_id == subject.id), default=-1)
+
+    pairs: dict[int, Km] = {}
+    merged = 0
+    moved: dict[int, Km] = {}  # связь осталась в другой дисциплине: человек пересвязал
+    for i, pk in enumerate(works):
+        km = linked.get(pk.module_id)
+        if km is None:
+            continue
+        if km.subject_id != subject.id:
+            moved[i] = km
+            continue
+        # раньше Пульс мог добавить вторую КМ рядом с заведённой руками — сливаем
+        twin = next((k for k in own if same_work(k, km)), None)
+        if twin is not None and _untouched(db, km):
+            own.remove(twin)
+            db.delete(km)
+            pairs[i] = twin
+            merged += 1
+        else:
+            pairs[i] = km
+
+    free = [i for i in range(len(works)) if i not in pairs]
+    for j, km in match_kms(own, [works[i] for i in free]).items():
+        i = free[j]
+        pairs[i] = km
+        old = moved.pop(i, None)
+        if old is not None:
+            km.deadline = km.deadline or old.deadline
+            km.min_points = km.min_points or old.min_points
+            for task in db.scalars(select(Task).where(Task.km_id == old.id)).all():
+                task.km_id, task.subject_id = km.id, subject.id
+            db.delete(old)
+    for i, km in moved.items():
+        last_pos += 1
+        km.subject_id, km.pos = subject.id, last_pos
+        for task in db.scalars(select(Task).where(Task.km_id == km.id)).all():
+            task.subject_id = subject.id
+        pairs[i] = km
+
+    today = date.today()
+    touched = []
+    for i, km in pairs.items():
+        old_got, old_status, old_dates = km.got, km.status, _task_dates(km)
+        if km.status == "wait":
+            old_got = None  # в got у КМ на проверке лежит только ожидаемый балл
+        fill_km(km, works[i], today)
+        _sync_tasks(db, km, old_status, old_dates)
+        touched.append((km, old_got))
+
+    fresh = sorted((pk for i, pk in enumerate(works) if i not in pairs), key=lambda pk: natural_key(pk.title))
+    for pk in fresh:
+        last_pos += 1
+        km = Km(user_id=uid, subject_id=subject.id, title=pk.title[:200], pos=last_pos, status="open", counts=True)
+        db.add(km)
+        fill_km(km, pk, today)
+        db.flush()
+        touched.append((km, None))
+    db.flush()
+    return touched, len(fresh), len(pairs), merged
 
 
 def apply(db: Session, account: PulseAccount, data: pulse.PulseData, *, send=push.send) -> dict:
     """Вносит данные Пульса в базу и возвращает, что изменилось."""
     uid = account.user_id
     subjects = db.scalars(select(Subject).where(Subject.user_id == uid)).all()
-    kms = db.scalars(select(Km).where(Km.user_id == uid)).all()
-    before = {k.id: k.got for k in kms}
-    links = json.loads(account.links or "{}") if account.links else {}
-
+    by_id = {str(s.id): s for s in subjects}
     by_pulse = {s.pulse_id: s for s in subjects if s.pulse_id}
-    by_name = {}
-    for s in subjects:
-        by_name.setdefault(_norm(s.name), s)
-    km_pulse = {k.pulse_id: k for k in kms if k.pulse_id}
-    km_name = {}
-    for k in kms:
-        km_name.setdefault((k.subject_id, _norm(k.title)), k)
-    last_pos: dict[int, int] = {}
-    for k in kms:
-        last_pos[k.subject_id] = max(last_pos.get(k.subject_id, -1), k.pos)
+    links = load_links(account)
+    seen_before = {e["id"]: e for e in load_seen(account)}
 
-    new_subjects = new_kms = updated_kms = skipped = 0
-    today = date.today()
+    new_kms = updated_kms = merged = skipped = 0
+    pending: list[str] = []
+    synced: set[str] = set()
+    changed: list[tuple[Km, float | None]] = []
     for ps in data.subjects:
-        decision = str(links.get(ps.discipline_id, "auto") or "auto")
-        if decision == "skip":  # пользователь сказал эту дисциплину не трогать
+        pid = ps.discipline_id
+        decision = str(links.get(pid, ""))
+        if decision == "skip":
             skipped += 1
-            old = by_pulse.pop(ps.discipline_id, None)
-            if old is not None:
-                old.pulse_id = ""
+            if pid in by_pulse:
+                by_pulse[pid].pulse_id = ""
             continue
-        subject = None
-        if decision.isdigit():
-            subject = next((s for s in subjects if s.id == int(decision)), None)
-        subject = subject or by_pulse.get(ps.discipline_id) or by_name.get(_norm(ps.name))
-        if subject is None:
-            subject = Subject(user_id=uid, name=ps.name[:200])
-            db.add(subject)
-            db.flush()
-            new_subjects += 1
-        subject.pulse_id = ps.discipline_id
+        subject = by_id.get(decision) or by_pulse.get(pid)
+        if subject is None:  # человек ещё не решил: ничего не создаём
+            pending.append(pid)
+            continue
+        for other in subjects:
+            if other is not subject and other.pulse_id == pid:
+                other.pulse_id, other.pulse_url, other.pulse_ctl = "", "", None
+        links[pid] = str(subject.id)
+        synced.add(pid)
+        subject.pulse_id = pid
         if ps.kind:  # экзамен или зачёт: Пульс знает точнее, чем значение по умолчанию
             subject.kind = ps.kind
         subject.pulse_ctl = round(ps.ctl, 2)
         if ps.url:
             subject.pulse_url = ps.url
-        by_pulse[ps.discipline_id] = subject
-        by_name.setdefault(_norm(subject.name), subject)
         if account.scores:  # баллы дисциплины можно оставить ручными
             subject.att = round(ps.att, 2)
             subject.ach = round(ps.ach, 2)
             subject.exam_bonus = round(ps.bonus, 2)
             if ps.exam > 0:  # ноль значит «экзамен ещё не сдан», а не «ноль баллов»
                 subject.exam = round(ps.exam, 2)
-        for pk in ps.kms:
-            km = km_pulse.get(pk.module_id) or km_name.get((subject.id, _norm(pk.title)))
-            if km is None:
-                last_pos[subject.id] = last_pos.get(subject.id, -1) + 1
-                km = Km(user_id=uid, subject_id=subject.id, title=pk.title[:200], pos=last_pos[subject.id])
-                db.add(km)
-                db.flush()
-                km_pulse[pk.module_id] = km
-                km_name[(subject.id, _norm(km.title))] = km
-                new_kms += 1
-            else:
-                updated_kms += 1
-            fill_km(km, pk, today)
+        touched, added, updated, joined = _sync_kms(db, uid, subject, ps.kms, links)
+        new_kms += added
+        updated_kms += updated
+        merged += joined
+        # первый перенос дисциплины — не новость, уведомляем только о том, что изменилось потом
+        if pid in seen_before and seen_before[pid].get("synced", True):
+            changed += [(km, old) for km, old in touched if km.got is not None and km.got != old]
 
-    # что видел Пульс в этот раз — показываем в настройках, чтобы руками решить, что делать
+    account.links = json.dumps(links, ensure_ascii=False)
+    # что видел Пульс в этот раз — по этому списку работает сопоставление в настройках
     account.last_seen = json.dumps(
-        [{"id": ps.discipline_id, "name": ps.name, "kms": len(ps.kms),
-          "ctl": round(ps.ctl, 2), "url": ps.url} for ps in data.subjects],
+        [{"id": ps.discipline_id, "name": ps.name, "kms": len(ps.kms), "kind": ps.kind,
+          "ctl": round(ps.ctl, 2), "url": ps.url, "synced": ps.discipline_id in synced} for ps in data.subjects],
         ensure_ascii=False,
     )
     db.commit()
-    changed = [
-        (km, before.get(km.id))
-        for km in db.scalars(select(Km).where(Km.user_id == uid, Km.pulse_id != "")).all()
-        if km.got is not None and (km.id not in before or before[km.id] != km.got)
-    ]
     sent = 0
-    # первую синхронизацию не отмечаем: это не изменение, а просто перенос баллов
-    if changed and account.push_changes and account.last_sync is not None:
-        sent = notify(db, uid, changed, send)
+    if account.push_changes and account.last_sync is not None:
+        if changed:
+            sent = notify(db, uid, changed, send)
+        appeared = [p for p in pending if p not in seen_before]
+        if appeared:
+            sent += notify_pending(db, uid, len(appeared), send)
     account.last_sync = utcnow()
     account.status = "ok"
     account.message = ""
@@ -165,18 +235,31 @@ def apply(db: Session, account: PulseAccount, data: pulse.PulseData, *, send=pus
     if data.cookies:  # pymirea мог обновить cookie — сохраняем, чтобы сессия не слетала
         account.session = pulse.encrypt(db, data.cookies)
     db.commit()
-    log.info("Пульс: %s дисциплин (%s новых, %s пропущено), КМ: %s новых, %s обновлено, оценок изменилось: %s",
-             len(data.subjects), new_subjects, skipped, new_kms, updated_kms, len(changed))
-    return {"subjects": len(data.subjects), "new_subjects": new_subjects, "kms": new_kms,
-            "updated_kms": updated_kms, "changes": len(changed), "sent": sent}
+    log.info("Пульс: %s дисциплин (%s пропущено, %s ждут выбора), КМ: %s новых, %s обновлено, %s слито, оценок: %s",
+             len(data.subjects), skipped, len(pending), new_kms, updated_kms, merged, len(changed))
+    return {"subjects": len(data.subjects), "pending": len(pending), "kms": new_kms,
+            "updated_kms": updated_kms, "merged": merged, "changes": len(changed), "sent": sent}
+
+
+def _subscribers(db: Session, uid: int) -> list:
+    """Куда слать push; пауза уведомлений действует и сюда."""
+    prefs = db.get(NotifPrefs, uid)
+    if prefs and prefs.mute_until and prefs.mute_until > utcnow():
+        return []
+    return db.scalars(select(PushSub).where(PushSub.user_id == uid)).all()
+
+
+def notify_pending(db: Session, uid: int, count: int, send=push.send) -> int:
+    subs = _subscribers(db, uid)
+    if not subs:
+        return 0
+    return send(db, subs, "Новые дисциплины в Пульсе",
+                f"Выбери, что с ними делать: {count}. Настройки → Пульс МИРЭА", tag="pulse-new")
 
 
 def notify(db: Session, uid: int, changed: list[tuple[Km, float | None]], send=push.send) -> int:
-    """Push об изменении оценки; пауза уведомлений действует и сюда."""
-    prefs = db.get(NotifPrefs, uid)
-    if prefs and prefs.mute_until and prefs.mute_until > utcnow():
-        return 0
-    subs = db.scalars(select(PushSub).where(PushSub.user_id == uid)).all()
+    """Push об изменении оценки."""
+    subs = _subscribers(db, uid)
     if not subs:
         return 0
 
@@ -192,7 +275,7 @@ def notify(db: Session, uid: int, changed: list[tuple[Km, float | None]], send=p
         if old is None:
             body = line(km, None)
             if km.grader:
-                body += f", проверил {short_grader(km.grader)}"
+                body += f", оценил(а) {short_grader(km.grader)}"
             return send(db, subs, "Вам оценили работу", body, tag=f"pulse-{km.id}")
         return send(db, subs, "Балл изменился", line(km, old), tag=f"pulse-{km.id}")
     lines = [f"· {line(km, old)}" for km, old in changed[:3]]

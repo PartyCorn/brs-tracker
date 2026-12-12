@@ -8,3 +8,5 @@ tzdata
 httpx>=0.25
 beautifulsoup4>=4.12
 cryptography>=42
+# клиент Пульса МИРЭА ставится прямо из репозитория, копии в проекте нет
+pymirea @ https://github.com/muskhnv/pymirea/archive/HEAD.tar.gz

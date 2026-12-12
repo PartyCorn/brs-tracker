@@ -5,7 +5,6 @@ import CrowdCard from '@/components/events/CrowdCard.vue'
 import EventCard from '@/components/events/EventCard.vue'
 import { addDays, fmtRel, fmtShort, today } from '@/lib/dates'
 import { badge, buildItems, FIRST_COLLAPSED, section, SECTIONS, touches, type EvItem } from '@/lib/events'
-import { abbr } from '@/lib/names'
 import { useData } from '@/stores/data'
 import { evPrefs as prefs } from '@/stores/evPrefs'
 import { useUi } from '@/stores/ui'
@@ -18,7 +17,7 @@ const openState = reactive<Record<string, boolean>>({})
 
 const all = computed(() => buildItems(data.subjects, data.kms, data.tasks, { ...prefs, subject: null }))
 const items = computed(() => all.value.filter((e) => prefs.subject === null || e.subjectId === prefs.subject))
-const subjectChips = computed(() => data.statsList.map((e) => ({ id: e.subject.id, name: abbr(e.subject.name), color: all.value.find((i) => i.subjectId === e.subject.id)?.color ?? '#6b7280' })))
+const subjectChips = computed(() => data.statsList.map((e) => ({ id: e.subject.id, name: e.subject.name, color: all.value.find((i) => i.subjectId === e.subject.id)?.color ?? '#6b7280' })))
 
 // неделя с понедельника по воскресенье, листается стрелками и свайпом
 const week = ref(0) // смещение в неделях от текущей
@@ -31,8 +30,9 @@ const daysOf = (w: number) =>
   Array.from({ length: 7 }, (_, i) => {
     const d = addDays(startOf(w), i)
     const dt = new Date(d + 'T00:00:00')
-    const colors = [...new Set(items.value.filter((e) => e.state === 'open' && touches(e, d)).map((e) => e.color))].slice(0, 3)
-    return { d, n: dt.getDate(), wd: dt.toLocaleDateString('ru', { weekday: 'short' }), weekend: [0, 6].includes(dt.getDay()), colors, today: d === today(), past: d < today() }
+    const on = items.value.filter((e) => (e.state === 'open' || e.state === 'wait') && touches(e, d))
+    const dots = [...new Set(on.map((e) => e.color))].slice(0, 3).map((c) => ({ c, wait: on.every((e) => e.color !== c || e.state === 'wait') }))
+    return { d, n: dt.getDate(), wd: dt.toLocaleDateString('ru', { weekday: 'short' }), weekend: [0, 6].includes(dt.getDay()), dots, today: d === today(), past: d < today() }
   })
 // карусель: три недели рядом, на экране средняя; едет за пальцем и доезжает сама
 const panels = computed(() => {
@@ -69,17 +69,20 @@ const go = (n: number) => slideTo(week.value + n)
 let x0 = 0
 let y0 = 0
 let drag = false
-const ts = (e: TouchEvent) => { if (anim.value) return; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; drag = false; width = clip.value?.offsetWidth ?? 1 }
+let t0 = 0
+const ts = (e: TouchEvent) => { if (anim.value) finish(); t0 = e.timeStamp; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; drag = false; width = clip.value?.offsetWidth ?? 1 }
 const tm = (e: TouchEvent) => {
   if (anim.value) return
   const dx = e.touches[0].clientX - x0
-  if (!drag && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(e.touches[0].clientY - y0)) drag = true
+  if (!drag && Math.abs(dx) > 5 && Math.abs(dx) > Math.abs(e.touches[0].clientY - y0)) drag = true
   if (drag) off.value = Math.max(-width, Math.min(width, dx))
 }
-const te = () => {
+const te = (e: TouchEvent) => {
   if (!drag) return
   drag = false
-  if (Math.abs(off.value) > width * 0.2) slideTo(week.value + (off.value < 0 ? 1 : -1))
+  const dist = Math.abs(off.value)
+  const flick = dist > 12 && dist / Math.max(1, e.timeStamp - t0) > 0.2 // пикселей в миллисекунду
+  if (dist > 36 || flick) slideTo(week.value + (off.value < 0 ? 1 : -1))
   else if (off.value) run(0)
 }
 const dayItems = computed(() => (day.value ? items.value.filter((e) => touches(e, day.value!)) : []))
@@ -89,7 +92,7 @@ const sections = computed(() =>
 )
 // по дисциплинам: порядок важности, в свёрнутой строке виден ближайший срок и флажок
 const groups = computed(() =>
-  [...data.statsList.map((e) => ({ id: e.subject.id as number | null, name: abbr(e.subject.name) })), { id: null, name: 'Без дисциплины' }]
+  [...data.statsList.map((e) => ({ id: e.subject.id as number | null, name: e.subject.name })), { id: null, name: 'Без дисциплины' }]
     .map((g) => {
       const list = items.value.filter((e) => e.subjectId === g.id)
       const live = list.filter((e) => e.state === 'open')
@@ -127,7 +130,7 @@ function open(e: EvItem) {
         <div v-for="p in panels" :key="p.w" class="strip">
           <button v-for="x in p.days" :key="x.d" class="day" :class="{ on: day === x.d, today: x.today, we: x.weekend, past: x.past }" @click="pickDay(x.d)">
             <small>{{ x.wd }}</small><b>{{ x.n }}</b>
-            <span class="dots"><i v-for="c in x.colors" :key="c" :style="{ background: c }" /></span>
+            <span class="dots"><i v-for="o in x.dots" :key="o.c" :class="{ wait: o.wait }" :style="{ '--c': o.c }" /></span>
           </button>
         </div>
       </div>
@@ -195,7 +198,8 @@ function open(e: EvItem) {
 .day.past { opacity: .45; } .day.past b { color: var(--muted); }
 .day.past.on { opacity: 1; background: var(--surface-3); border-color: var(--line); }
 .day.on { background: var(--primary); border-color: var(--primary); } .day.on small, .day.on b { color: var(--on-primary); opacity: 1; }
-.dots { display: flex; gap: 2px; height: .4rem; } .dots i { width: .35rem; height: .35rem; border-radius: 50%; }
+.dots { display: flex; gap: 2px; height: .4rem; } .dots i { width: .35rem; height: .35rem; border-radius: 50%; background: var(--c); }
+.dots i.wait { background: transparent; box-shadow: inset 0 0 0 1px var(--c); }
 .chips { display: flex; gap: .4rem; overflow-x: auto; margin: 0 -1rem .6rem; padding: 0 1rem .2rem; scrollbar-width: none; }
 .chips::-webkit-scrollbar { display: none; }
 .chips .chip { flex: none; padding: .35rem .75rem; font-size: .82rem; max-width: 11rem; overflow: hidden; text-overflow: ellipsis; border: 1px solid transparent; }

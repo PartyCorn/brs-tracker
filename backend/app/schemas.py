@@ -206,15 +206,22 @@ class PulseDisciplineOut(BaseModel):
     """Дисциплина Пульса из последней синхронизации и что с ней делать."""
     id: str
     name: str
+    short: str  # как назвать, если создавать новую
     kms: int = 0  # сколько работ СДО нашёл Пульс
     ctl: float = 0  # текущий контроль
     url: str = ""  # курс СДО
-    link: str = "auto"  # auto, skip или id своей дисциплины строкой
+    link: str = ""  # "" — ещё не выбрано, skip или id своей дисциплины строкой
+    suggest: str = "new"  # что предложить, пока не выбрано: new или id похожей дисциплины
 
 
-class PulseLinkIn(BaseModel):
+class PulseChoice(BaseModel):
     id: str = Field(min_length=1, max_length=64)  # дисциплина Пульса
-    link: str = Field(max_length=32)  # auto, skip или id своей дисциплины
+    link: str = Field(max_length=32)  # new, skip или id своей дисциплины
+    name: str = Field("", max_length=200)  # название новой
+
+
+class PulseResolveIn(BaseModel):
+    choices: list[PulseChoice] = Field(min_length=1, max_length=100)
 
 
 class PulseOut(BaseModel):
@@ -230,3 +237,4 @@ class PulseOut(BaseModel):
     subjects: int = 0  # сколько дисциплин связано
     kms: int = 0  # сколько КМ связано
     disciplines: list[PulseDisciplineOut] = []  # что видел Пульс в прошлый раз
+    hidden_kms: int = 0  # работы СДО, удалённые из КМ: обратно сами не вернутся

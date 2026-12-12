@@ -5,9 +5,11 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import pulse, pulse_sync
+from ..pulse_match import short_title, suggest
 from ..db import get_db
 from ..models import Km, PulseAccount, Subject, User
-from ..schemas import PulseDisciplineOut, PulseLinkIn, PulseLoginIn, PulseOut, PulsePrefsIn
+from ..schemas import (PulseDisciplineOut, PulseLoginIn, PulseOut, PulsePrefsIn,
+                       PulseResolveIn)
 from ..security import current_user
 
 router = APIRouter(prefix="/api/pulse", tags=["pulse"])
@@ -23,23 +25,33 @@ def _account(db: Session, user: User) -> PulseAccount:
 
 
 def _out(db: Session, acc: PulseAccount) -> PulseOut:
-    subjects = db.scalar(select(func.count()).select_from(Subject)
-                         .where(Subject.user_id == acc.user_id, Subject.pulse_id != "")) or 0
+    own = db.scalars(select(Subject).where(Subject.user_id == acc.user_id).order_by(Subject.id)).all()
     kms = db.scalar(select(func.count()).select_from(Km)
                     .where(Km.user_id == acc.user_id, Km.pulse_id != "")) or 0
-    links = json.loads(acc.links or "{}") if acc.links else {}
-    seen = json.loads(acc.last_seen or "[]") if acc.last_seen else []
+    links = pulse_sync.load_links(acc)
+    seen = pulse_sync.load_seen(acc)
+    ids = {str(s.id) for s in own}
+    by_pulse = {s.pulse_id: str(s.id) for s in own if s.pulse_id}
+
+    def current(pid: str) -> str:
+        value = links.get(pid, "")
+        if value == "skip" or value in ids:
+            return value
+        return by_pulse.get(pid, "")
+
+    state = {d["id"]: current(d["id"]) for d in seen}
+    taken = set(state.values())
+    hints = suggest([(d["id"], d["name"]) for d in seen if not state[d["id"]]],
+                    [(s.id, s.name) for s in own if str(s.id) not in taken and not s.pulse_id])
     disciplines = [
         PulseDisciplineOut(
-            id=d.get("id", ""),
-            name=d.get("name", ""),
-            kms=int(d.get("kms") or 0),
-            ctl=float(d.get("ctl") or 0),
-            url=d.get("url", ""),
-            link=str(links.get(d.get("id", ""), "auto")),
+            id=d["id"], name=d["name"], short=short_title(d["name"])[:200],
+            kms=int(d.get("kms") or 0), ctl=float(d.get("ctl") or 0), url=d.get("url", ""),
+            link=state[d["id"]], suggest=str(hints.get(d["id"], "new")),
         )
-        for d in seen if d.get("id")
+        for d in seen
     ]
+    subjects = sum(1 for s in own if s.pulse_id)
     return PulseOut(
         status=acc.status,
         need_code=acc.status == "code",
@@ -53,6 +65,7 @@ def _out(db: Session, acc: PulseAccount) -> PulseOut:
         subjects=subjects,
         kms=kms,
         disciplines=disciplines,
+        hidden_kms=sum(1 for key in links if key.startswith("km:")),
     )
 
 
@@ -98,21 +111,57 @@ def prefs(b: PulsePrefsIn, db: Session = Depends(get_db), user: User = Depends(c
     return _out(db, acc)
 
 
-@router.post("/link", response_model=PulseOut)
-def link(b: PulseLinkIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """Что делать с дисциплиной Пульса: сама найти мою, не трогать или связать вручную."""
+@router.post("/resolve", response_model=PulseOut)
+def resolve(b: PulseResolveIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Что делать с дисциплинами Пульса: связать со своей, создать новую или не трогать."""
     acc = _account(db, user)
-    value = b.link.strip()
-    if value not in ("auto", "skip") and not value.isdigit():
-        raise HTTPException(400, "Непонятная связь дисциплины")
-    if value.isdigit() and not db.scalar(select(Subject).where(Subject.id == int(value),
-                                                              Subject.user_id == user.id)):
-        raise HTTPException(404, "Дисциплина не найдена")
-    links = json.loads(acc.links or "{}") if acc.links else {}
-    if value == "auto":
-        links.pop(b.id, None)
-    else:
-        links[b.id] = value
+    own = {str(s.id): s for s in db.scalars(select(Subject).where(Subject.user_id == user.id)).all()}
+    seen = {d["id"]: d for d in pulse_sync.load_seen(acc)}
+    links = pulse_sync.load_links(acc)
+
+    chosen = [c.link for c in b.choices if c.link not in ("new", "skip")]
+    if len(chosen) != len(set(chosen)):
+        raise HTTPException(400, "Одну свою дисциплину можно связать только с одной из Пульса")
+    for c in b.choices:
+        if c.id not in seen:
+            raise HTTPException(404, "Такой дисциплины в Пульсе нет, синхронизируй ещё раз")
+        if c.link not in ("new", "skip") and c.link not in own:
+            raise HTTPException(404, "Дисциплина не найдена")
+
+    for c in b.choices:
+        # прежняя связь этой дисциплины Пульса снимается в любом случае
+        for s in own.values():
+            if s.pulse_id == c.id and str(s.id) != c.link:
+                s.pulse_id, s.pulse_url, s.pulse_ctl = "", "", None
+        if c.link == "skip":
+            links[c.id] = "skip"
+            continue
+        if c.link == "new":
+            info = seen[c.id]
+            name = c.name.strip() or short_title(info["name"])
+            subject = Subject(user_id=user.id, name=name[:200])
+            if info.get("kind"):
+                subject.kind = info["kind"]
+            db.add(subject)
+            db.flush()
+        else:
+            subject = own[c.link]
+            for pid, value in list(links.items()):  # своя дисциплина занята только один раз
+                if value == c.link and pid != c.id:
+                    del links[pid]
+        subject.pulse_id = c.id
+        links[c.id] = str(subject.id)
+
+    acc.links = json.dumps(links, ensure_ascii=False)
+    db.commit()
+    return _out(db, acc)
+
+
+@router.post("/restore-kms", response_model=PulseOut)
+def restore_kms(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Забыть, какие работы СДО человек удалял: они вернутся при синхронизации."""
+    acc = _account(db, user)
+    links = {k: v for k, v in pulse_sync.load_links(acc).items() if not k.startswith("km:")}
     acc.links = json.dumps(links, ensure_ascii=False)
     db.commit()
     return _out(db, acc)

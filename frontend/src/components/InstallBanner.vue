@@ -23,7 +23,7 @@ const close = () => { snooze(); shown.value = false }
     </div>
     <p v-if="steps && isIos" class="steps">Нажми <Share :size="14" /> «Поделиться» в Safari, затем «На экран Домой».</p>
     <p v-else-if="steps" class="steps">Открой меню браузера и выбери «Установить приложение» или «Добавить на главный экран».</p>
-    <button class="btn primary block go" @click="go">{{ pwa.event ? 'Установить' : 'Как установить' }}</button>
+    <button class="btn primary go" @click="go">{{ pwa.event ? 'Установить' : 'Как установить' }}</button>
   </div>
 </template>
 
@@ -32,5 +32,5 @@ const close = () => { snooze(); shown.value = false }
 .ic { color: var(--primary); flex: none; }
 .x { color: var(--muted); padding: .3rem; }
 .steps { margin: 0 1rem .6rem; font-size: .85rem; color: var(--muted); }
-.go { width: calc(100% - 2rem); margin: 0 1rem; }
+.go { display: flex; width: calc(100% - 2rem); margin: 0 auto; }
 </style>

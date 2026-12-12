@@ -4,7 +4,6 @@ import { computed } from 'vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import { CFG, GOAL_LABEL, TOTAL } from '@/config'
 import { r2 } from '@/lib/calc'
-import { abbr } from '@/lib/names'
 import { useData } from '@/stores/data'
 import { useUi } from '@/stores/ui'
 import KmList from './KmList.vue'
@@ -28,7 +27,7 @@ const noPulseKms = computed(() => {
 </script>
 
 <template>
-  <BottomSheet :title="entry ? abbr(entry.subject.name) : ''" @close="ui.close()">
+  <BottomSheet :title="entry ? entry.subject.name : ''" @close="ui.close()">
     <template #left><button class="tx" @click="ui.open('subjectForm', { id })"><Pencil :size="16" />Изменить</button></template>
     <template #right><button class="tx" @click="ui.close()">Готово</button></template>
     <template v-if="entry">

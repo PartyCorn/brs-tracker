@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { KeyRound, LogIn, RefreshCw, Unlink } from 'lucide-vue-next'
+import { ChevronRight, KeyRound, LogIn, RefreshCw, Unlink } from 'lucide-vue-next'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '@/api'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
@@ -7,14 +7,13 @@ import FormGroup from '@/components/ui/FormGroup.vue'
 import NumberField from '@/components/ui/NumberField.vue'
 import ToggleRow from '@/components/ui/ToggleRow.vue'
 import { r2 } from '@/lib/calc'
-import { abbr } from '@/lib/names'
 import { useData } from '@/stores/data'
 import { useUi } from '@/stores/ui'
 import type { PulseDiscipline, PulseState } from '@/types'
 
 const ui = useUi()
 const data = useData()
-const st = reactive<PulseState>({ status: 'off', need_code: false, login: '', message: '', auto: true, scores: true, push_changes: true, every_min: 60, last_sync: null, subjects: 0, kms: 0, disciplines: [] })
+const st = reactive<PulseState>({ status: 'off', need_code: false, login: '', message: '', auto: true, scores: true, push_changes: true, every_min: 60, last_sync: null, subjects: 0, kms: 0, disciplines: [], hidden_kms: 0 })
 const login = ref('')
 const password = ref('')
 const code = ref('')
@@ -50,28 +49,72 @@ async function submit() {
   } catch { /* ошибку покажет уведомление */ } finally { busy.value = false }
 }
 
+async function refresh() {
+  Object.assign(st, await api<PulseState>('GET', '/api/pulse'))
+}
+
+async function runSync() {
+  const r = await api<{ changes: number; kms: number; merged: number; pending: number }>('POST', '/api/pulse/sync')
+  await refresh()
+  await data.load()
+  const done = [r.kms && `новых КМ: ${r.kms}`, r.changes && `оценок: ${r.changes}`, r.merged && `слито дублей: ${r.merged}`].filter(Boolean).join(', ')
+  ui.toast(r.pending ? 'Выбери, что делать с дисциплинами' : done ? `Готово, ${done}` : 'Всё уже актуально')
+}
+
 async function sync() {
   busy.value = true
+  try { await runSync() } catch { /* ошибку покажет уведомление */ } finally { busy.value = false }
+}
+
+// --- сопоставление дисциплин ---
+const pending = computed(() => st.disciplines.filter((d) => !d.link))
+const linked = computed(() => st.disciplines.filter((d) => d.link))
+const picks = reactive<Record<string, string>>({})
+const names = reactive<Record<string, string>>({})
+const choiceOf = (d: PulseDiscipline) => d.link || picks[d.id] || d.suggest
+const nameOf = (d: PulseDiscipline) => names[d.id] ?? d.short
+const own = (id: string) => data.subjects.find((s) => String(s.id) === id)
+const label = (value: string) => (value === 'new' ? 'Создать новую' : value === 'skip' ? 'Не синхронизировать' : own(value)?.name ?? '')
+
+function choose(d: PulseDiscipline) {
+  // занятые другими дисциплинами Пульса не предлагаем
+  const taken = new Set(st.disciplines.filter((x) => x.id !== d.id).map(choiceOf))
+  ui.open('picker', {
+    title: d.short,
+    value: choiceOf(d),
+    options: [
+      { value: 'new', label: 'Создать новую' },
+      { value: 'skip', label: 'Не синхронизировать' },
+      ...data.subjects.filter((s) => !taken.has(String(s.id))).map((s) => ({ value: String(s.id), label: s.name, group: 'Связать с моей' })),
+    ],
+    pick: (v: string | number | null) => {
+      ui.close()
+      if (!d.link) picks[d.id] = String(v)
+      else if (String(v) !== d.link) resolve([{ id: d.id, link: String(v) }])
+    },
+  })
+}
+
+async function resolve(choices: { id: string; link: string; name?: string }[]) {
+  if (busy.value) return
+  busy.value = true
   try {
-    const r = await api<{ changes: number; sent: number }>('POST', '/api/pulse/sync')
-    Object.assign(st, await api<PulseState>('GET', '/api/pulse'))
-    await data.load()
-    ui.toast(r.changes ? `Обновлено оценок: ${r.changes}` : 'Баллы уже актуальны')
+    Object.assign(st, await api<PulseState>('POST', '/api/pulse/resolve', { choices }))
+    await runSync()
   } catch { /* ошибку покажет уведомление */ } finally { busy.value = false }
+}
+const connect = () => resolve(pending.value.map((d) => ({ id: d.id, link: choiceOf(d), name: nameOf(d) })))
+
+async function restore() {
+  try {
+    Object.assign(st, await api<PulseState>('POST', '/api/pulse/restore-kms'))
+    await sync()
+  } catch { /* toast */ }
 }
 
 async function unlink() {
-  if (!confirm('Выйти из Пульса? Связанные дисциплины и баллы останутся, но обновления перестанут приходить.')) return
+  if (st.status === 'ok' && !confirm('Выйти из Пульса? Связанные дисциплины и баллы останутся, но обновления перестанут приходить.')) return
   try { Object.assign(st, await api<PulseState>('POST', '/api/pulse/unlink')) } catch { /* toast */ }
-}
-
-/** Что делать с дисциплиной Пульса: сама найти мою, не трогать или связать вручную. */
-async function setLink(d: PulseDiscipline, event: Event) {
-  const value = (event.target as HTMLSelectElement).value
-  try {
-    Object.assign(st, await api<PulseState>('POST', '/api/pulse/link', { id: d.id, link: value }))
-    await data.load()
-  } catch { /* ошибку покажет уведомление */ }
 }
 
 // настройки сохраняются сами, чуть погодя после последнего изменения
@@ -110,6 +153,7 @@ const lastSync = computed(() => {
         {{ needCode ? 'Подтвердить вход' : 'Войти в Пульс' }}
       </button>
     </form>
+    <button v-if="needCode && st.status !== 'ok'" class="tx again" @click="unlink">Начать вход заново</button>
     <p v-if="st.message" class="note" :class="{ bad: st.status === 'error' }">{{ st.message }}</p>
     <p v-if="st.status !== 'ok'" class="note muted">Пароль остаётся у МИРЭА: приложение хранит только сессию, поэтому вход не слетает.</p>
 
@@ -123,22 +167,27 @@ const lastSync = computed(() => {
         <RefreshCw :size="18" :class="{ spin: busy }" />{{ busy ? 'Обновляем…' : 'Синхронизировать сейчас' }}
       </button>
 
-      <FormGroup v-if="st.disciplines.length" title="Дисциплины" hint="«Сама» — найдёт мою дисциплину или создаст новую. «Не трогать» — Пульс её не синхронизирует.">
-        <div v-for="d in st.disciplines" :key="d.id" class="disc">
-          <div class="dinfo">
-            <span class="dn">{{ abbr(d.name) }}</span>
-            <small>
-              {{ d.kms ? `${d.kms} работ СДО` : 'без работ СДО' }}
-              <template v-if="d.ctl > 0"> · тек. контроль {{ r2(d.ctl) }} б</template>
-            </small>
-          </div>
-          <select class="dsel" :value="d.link" @change="setLink(d, $event)">
-            <option value="auto">Сама</option>
-            <option value="skip">Не трогать</option>
-            <option v-for="s in data.subjects" :key="s.id" :value="String(s.id)">{{ abbr(s.name) }}</option>
-          </select>
+      <FormGroup v-if="pending.length" title="Сопоставь дисциплины" hint="Если дисциплина у тебя уже есть, выбери её: баллы и КМ добавятся туда без дублей.">
+        <div v-for="d in pending" :key="d.id" class="match">
+          <span class="full">{{ d.name }}</span>
+          <small>{{ d.kms ? `работ СДО: ${d.kms}` : 'без работ СДО' }}</small>
+          <button class="pick" @click="choose(d)"><span>{{ label(choiceOf(d)) }}</span><ChevronRight :size="16" /></button>
+          <input v-if="choiceOf(d) === 'new'" class="name" :value="nameOf(d)" aria-label="Название новой дисциплины" maxlength="200" @input="names[d.id] = ($event.target as HTMLInputElement).value">
         </div>
       </FormGroup>
+      <button v-if="pending.length" class="btn primary block go" :disabled="busy" @click="connect">Подключить выбранное</button>
+
+      <FormGroup v-if="linked.length" title="Дисциплины" hint="Нажми, чтобы связать с другой или отключить.">
+        <button v-for="d in linked" :key="d.id" class="row tap disc" :disabled="busy" @click="choose(d)">
+          <div class="txt">
+            <span class="lb" :class="{ off: d.link === 'skip' }">{{ d.link === 'skip' ? d.name : own(d.link)?.name ?? d.name }}</span>
+            <small v-if="d.link === 'skip'">не синхронизируется</small>
+            <small v-else-if="own(d.link) && own(d.link)!.name !== d.name">в Пульсе: {{ d.name }}</small>
+          </div>
+          <ChevronRight :size="18" class="muted" />
+        </button>
+      </FormGroup>
+      <button v-if="st.hidden_kms" class="tx again" :disabled="busy" @click="restore">Вернуть удалённые КМ: {{ st.hidden_kms }}</button>
 
       <FormGroup title="Автоматически" hint="Проверяем Пульс по расписанию приложения, пока открыто приложение или работает сервер.">
         <ToggleRow v-model="st.auto" label="Обновлять само" />
@@ -167,13 +216,17 @@ const lastSync = computed(() => {
 .go { margin-top: 1rem; }
 .go:disabled { opacity: .6; }
 .out { margin-top: 1.2rem; color: var(--danger); }
-.disc { display: flex; align-items: center; gap: .6rem; padding: .55rem 0; border-top: 1px solid var(--line); }
-.disc:first-child { border-top: 0; }
-.dinfo { min-width: 0; flex: 1; }
-.dinfo .dn { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dinfo small { color: var(--muted); font-size: .78rem; }
-.dsel { max-width: 45%; padding: .45rem .5rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--surface); color: var(--fg); font: inherit; font-size: .85rem; outline: none; }
-.dsel:focus { border-color: var(--primary); }
+.again { display: flex; margin: .6rem auto 0; }
+.match { display: flex; flex-direction: column; gap: .4rem; padding: .8rem 1rem; }
+.match + .match { border-top: 1px solid var(--line); }
+.match .full { font-weight: 600; line-height: 1.25; }
+.pick, .name { width: 100%; min-width: 0; padding: .55rem .75rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--surface-2); color: var(--fg); }
+.pick { display: flex; align-items: center; justify-content: space-between; gap: .5rem; text-align: left; }
+.pick span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name { font: inherit; font-size: 16px; outline: none; }
+.name:focus { border-color: var(--primary); }
+.disc { width: 100%; text-align: left; }
+.lb.off { color: var(--muted); }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }

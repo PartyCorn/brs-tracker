@@ -56,7 +56,7 @@ function drag(e: PointerEvent, id: number) {
           <span v-if="k.status === 'wait'" class="chip">ждёт оценки</span>
           <span v-if="kmRetake(k)" class="chip warn">можно переписать</span>
           <span v-if="!k.counts" class="chip">вне допуска</span>
-          <span v-if="k.grader" class="chip">проверил {{ shortName(k.grader) }}<template v-if="k.checked_at"> · {{ fmtDay(k.checked_at) }}</template></span>
+          <span v-if="k.grader" class="chip">оценил(а) {{ shortName(k.grader) }}<template v-if="k.checked_at"> · {{ fmtDay(k.checked_at) }}</template></span>
         </div>
       </div>
       <div class="pts">

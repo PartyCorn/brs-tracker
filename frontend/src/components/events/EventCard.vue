@@ -18,7 +18,7 @@ const range = computed(() => fmtRange(p.item.start, p.item.end))
 </script>
 
 <template>
-  <button class="ev" :class="[b.tone, { done: item.state !== 'open' }]" :style="{ '--c': item.color }" @click="$emit('open')">
+  <button class="ev" :class="[b.tone, { done: item.state === 'done' || item.state === 'missed' }]" :style="{ '--c': item.color }" @click="$emit('open')">
     <div class="main">
       <b class="title">{{ item.title }}</b>
       <span class="meta">

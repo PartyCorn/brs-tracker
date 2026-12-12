@@ -1,3 +1,4 @@
+import json
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -5,7 +6,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Km, Subject, Task, User
+from ..models import Km, PulseAccount, Subject, Task, User
 from ..schemas import DataOut, KmIn, KmOut, OrderIn, SubjectIn, SubjectOut, TaskIn, TaskOut
 from ..security import current_user
 
@@ -36,8 +37,20 @@ def get_data(db: Session = Depends(get_db), user: User = Depends(current_user)):
 def reset(db: Session = Depends(get_db), user: User = Depends(current_user)):
     for m in (Task, Km, Subject):
         db.execute(delete(m).where(m.user_id == user.id))
+    acc = db.get(PulseAccount, user.id)
+    if acc:  # новый семестр: сопоставление выбираем заново
+        acc.links = acc.last_seen = ""
     db.commit()
     return {"ok": True}
+
+
+def forget_in_pulse(db: Session, user: User, key: str) -> None:
+    """Удалённое человеком Пульс не должен молча создать заново."""
+    acc = db.get(PulseAccount, user.id)
+    if acc:
+        links = json.loads(acc.links) if acc.links else {}
+        links[key] = "skip"
+        acc.links = json.dumps(links, ensure_ascii=False)
 
 
 # дисциплины
@@ -59,7 +72,10 @@ def subject_update(obj_id: int, b: SubjectIn, db: Session = Depends(get_db), use
 
 @router.delete("/subjects/{obj_id}")
 def subject_delete(obj_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    db.delete(owned(db, Subject, obj_id, user))  # КМ и задачи удалятся каскадом
+    obj = owned(db, Subject, obj_id, user)
+    if obj.pulse_id:
+        forget_in_pulse(db, user, obj.pulse_id)
+    db.delete(obj)  # КМ и задачи удалятся каскадом
     db.commit()
     return {"ok": True}
 
@@ -95,7 +111,10 @@ def km_update(obj_id: int, b: KmIn, db: Session = Depends(get_db), user: User = 
 
 @router.delete("/kms/{obj_id}")
 def km_delete(obj_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    db.delete(owned(db, Km, obj_id, user))  # km_id у задач станет NULL
+    obj = owned(db, Km, obj_id, user)
+    if obj.pulse_id:
+        forget_in_pulse(db, user, "km:" + obj.pulse_id)
+    db.delete(obj)  # km_id у задач станет NULL
     db.commit()
     return {"ok": True}
 
