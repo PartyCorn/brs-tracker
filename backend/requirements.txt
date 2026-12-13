@@ -6,6 +6,7 @@ pydantic-settings>=2.2
 pywebpush>=2.0
 tzdata
 httpx>=0.25
+socksio>=1.0  # socks5-прокси MIREA_PROXY, когда сервер не в России
 beautifulsoup4>=4.12
 cryptography>=42
 # клиент Пульса МИРЭА ставится прямо из репозитория, копии в проекте нет

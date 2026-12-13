@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     admin_login: str = "admin"  # этот логин видит список пользователей и может выдать временный пароль
     scheduler: bool = True  # фоновая отправка уведомлений
     update_flag: Path = Path("/data/update.request")  # метку ставит кнопка «Обновить сайт», её читает скрипт на сервере
+    # Датацентры блокируются на стороне МИРЭА (DDoS-Guard): без прокси с нормальным IP
+    # вход в Пульс и выгрузка баллов с сервера не работают. Формат: http://host:port или socks5://host:port
+    mirea_proxy: str = ""
 
 
 settings = Settings()

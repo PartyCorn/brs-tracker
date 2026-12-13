@@ -17,6 +17,7 @@ from pymirea import AuthChallenge, Config, MireaAuth, SessionCrypto, configure
 from pymirea.grades import MireaGrades
 from sqlalchemy.orm import Session
 
+from .config import settings
 from .models import Secret
 
 log = logging.getLogger("brs.pulse")
@@ -77,6 +78,19 @@ class PulseData:
     cookies: dict  # сессия после запросов: pymirea мог обновить cookie
 
 
+def _log_request(info: dict) -> None:
+    """Каждый запрос к МИРЭА: адрес без параметров (в них одноразовые коды), статус, время.
+
+    Ошибки уходят в WARNING — их видно в кольце диагностики («Настройки» → «Сервер»).
+    """
+    url = str(info.get("url") or "").split("?", 1)[0]
+    line = f"{info.get('method')} {url} → {info.get('status')} ({info.get('duration_ms')} мс)"
+    if isinstance(info.get("status"), int) and info["status"] >= 400:
+        log.warning("Пульс: %s", line)
+    else:
+        log.debug("Пульс: %s", line)
+
+
 def _setup(db: Session) -> SessionCrypto:
     """Ключ шифрования сессии живёт в базе, pymirea настраивается под него."""
     row = db.get(Secret, "pulse_key")
@@ -84,7 +98,11 @@ def _setup(db: Session) -> SessionCrypto:
         row = Secret(key="pulse_key", value=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())
         db.add(row)
         db.commit()
-    configure(Config(session_keys=row.value))
+    configure(Config(
+        session_keys=row.value,
+        mirea_proxy=settings.mirea_proxy or None,  # прокси, если сервер не в России
+        on_request=_log_request,
+    ))
     return SessionCrypto(row.value)
 
 
