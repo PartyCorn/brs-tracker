@@ -10,7 +10,8 @@ defineProps<{ kms: Km[] }>()
 const emit = defineEmits<{ open: [id: number]; add: []; reorder: [ids: number[]] }>()
 const list = ref<HTMLElement | null>(null)
 /** Дата проверки из Пульса: 12 декабря */
-const fmtDay = (s: string) => new Date(s).toLocaleDateString('ru', { day: 'numeric', month: 'long' })
+// месяц сокращённо: окт, дек, сент, мая
+const fmtDay = (s: string) => new Date(s).toLocaleDateString('ru', { day: 'numeric', month: 'short' }).replace('.', '')
 
 // перетаскивание за ручку: строка едет за пальцем, порядок считается при отпускании
 function drag(e: PointerEvent, id: number) {
@@ -56,7 +57,7 @@ function drag(e: PointerEvent, id: number) {
           <span v-if="k.status === 'wait'" class="chip">ждёт оценки</span>
           <span v-if="kmRetake(k)" class="chip warn">можно переписать</span>
           <span v-if="!k.counts" class="chip">вне допуска</span>
-          <span v-if="k.grader" class="chip who"><span class="nm">оценил(а) {{ shortName(k.grader) }}</span><span v-if="k.checked_at" class="dt">· {{ fmtDay(k.checked_at) }}</span></span>
+          <span v-if="k.grader" class="chip who"><span class="nm">{{ shortName(k.grader) }}</span><span v-if="k.checked_at" class="dt">· {{ fmtDay(k.checked_at) }}</span></span>
         </div>
       </div>
       <div class="pts">

@@ -26,7 +26,7 @@ const installHint = computed(() => {
 })
 async function logout() { ui.close(); await auth.logout() }
 async function reset() {
-  if (!confirm('Начать новый семестр? Текущие дисциплины, КМ и задачи уйдут в архив прошлых семестров, список станет пустым.')) return
+  if (!confirm('Начать новый семестр? Текущие дисциплины, КМ и задачи сохранятся в «Прошлых семестрах», вернуть их можно в любой момент. Главный экран станет пустым.')) return
   await data.resetSemester()
   ui.close()
 }
@@ -58,9 +58,9 @@ async function reset() {
     <details class="danger-zone">
       <summary><Archive :size="16" /> Семестры</summary>
       <button v-if="data.semesters.length" class="card row tap" style="width: 100%" @click="ui.open('semesters')"><Archive :size="18" class="muted" /><span class="lb">Прошлые семестры: {{ data.semesters.length }}</span><ChevronRight :size="18" class="muted" style="margin-left: auto" /></button>
-      <p class="muted">Начало нового семестра: текущие дисциплины, КМ и задачи сохранятся в архиве, а список очистится.</p>
+      <p class="muted">Закончился семестр? Текущие дисциплины, КМ и задачи переедут в «Прошлые семестры», откуда их можно вернуть в любой момент. Главный экран начнётся с чистого листа.</p>
       <p v-if="data.viewing !== null" class="muted">Сейчас открыт прошлый семестр. Вернись к текущему, чтобы начать новый.</p>
-      <button v-else class="btn danger block" @click="reset">Новый семестр</button>
+      <button v-else class="btn block" @click="reset">Новый семестр</button>
     </details>
   </BottomSheet>
 </template>
