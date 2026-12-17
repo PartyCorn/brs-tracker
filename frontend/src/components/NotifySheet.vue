@@ -8,6 +8,7 @@ import Segmented from '@/components/ui/Segmented.vue'
 import NumberField from '@/components/ui/NumberField.vue'
 import TimeField from '@/components/ui/TimeField.vue'
 import ToggleRow from '@/components/ui/ToggleRow.vue'
+import { fact } from '@/lib/facts'
 import { disablePush, enablePush, hasSubscription, needsInstall, pushSupported, timezone } from '@/lib/push'
 import { useUi } from '@/stores/ui'
 import type { NotifPrefs } from '@/types'
@@ -48,6 +49,7 @@ const unit = ref('1')
 async function mute(hours: number) {
   const r = await api<{ mute_until: string | null }>('POST', '/api/notify/mute', { hours: Math.min(720, Math.round(hours)) })
   prefs.mute_until = r.mute_until
+  if (hours > 0) fact('quiet')
 }
 const setLead = (v: number | null) => { prefs.big_lead = Math.min(30, Math.max(2, Math.round(v ?? 5))) }
 
@@ -58,6 +60,7 @@ async function setOn(v: boolean) {
   try {
     if (v) {
       await enablePush()
+      fact('push')
       prefs.enabled = true
       await save()
     } else {

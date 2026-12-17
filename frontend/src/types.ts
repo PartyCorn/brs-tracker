@@ -45,8 +45,9 @@ export interface Km {
   grader: string // кто проверил в Пульсе
   checked_at: string | null // когда поставили оценку
   feedback: string // комментарий проверяющего
+  wait_since: string | null // с какого дня ждёт оценку
 }
-export type KmIn = Omit<Km, 'id' | 'prep_eff' | 'pulse_id' | 'pulse_url' | 'grader' | 'checked_at' | 'feedback'>
+export type KmIn = Omit<Km, 'id' | 'prep_eff' | 'pulse_id' | 'pulse_url' | 'grader' | 'checked_at' | 'feedback' | 'wait_since'>
 
 export interface Task {
   id: number
@@ -120,3 +121,10 @@ export interface NotifPrefs {
   devices: number
   mute_until?: string | null
 }
+
+/** Архивный семестр. Текущий отдельно не хранится. */
+export interface Semester { id: number; name: string; archived_at: string; subjects: number; kms: number }
+
+/** Куда ведёт уведомление. */
+export interface Target { to: 'km' | 'task' | 'tab' | 'pulse' | 'inbox'; subject?: number; km?: number; task?: number; tab?: 'subjects' | 'tasks' | 'events' }
+export interface InboxItem { id: number; title: string; body: string; kind: string; target: Target | Record<string, never>; read: boolean; created_at: string }

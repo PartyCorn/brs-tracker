@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ChevronDown, ChevronLeft, ChevronRight, Flag, SlidersHorizontal, X } from 'lucide-vue-next'
 import { computed, reactive, ref } from 'vue'
+import ArchiveBanner from '@/components/ArchiveBanner.vue'
+import BellButton from '@/components/BellButton.vue'
 import CrowdCard from '@/components/events/CrowdCard.vue'
 import EventCard from '@/components/events/EventCard.vue'
 import { addDays, fmtRel, fmtShort, today } from '@/lib/dates'
@@ -117,8 +119,9 @@ function open(e: EvItem) {
   <div class="page">
     <header class="page-head">
       <h1>События</h1>
-      <button class="icon-btn" aria-label="Настройки" @click="ui.open('eventsSettings')"><SlidersHorizontal :size="20" /></button>
+      <div class="acts"><BellButton /><button class="icon-btn" aria-label="Настройки" @click="ui.open('eventsSettings')"><SlidersHorizontal :size="20" /></button></div>
     </header>
+    <ArchiveBanner />
 
     <div class="wk">
       <button class="icon-btn" aria-label="Предыдущая неделя" @click="go(-1)"><ChevronLeft :size="18" /></button>

@@ -1,5 +1,5 @@
 // сначала сеть, кэш только запасной; запросы к API не кэшируем
-const V = 'brs-v7'
+const V = 'brs-v8'
 const SHELL = ['/', '/manifest.webmanifest']
 
 self.addEventListener('install', (e) => {
@@ -33,14 +33,21 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let d = {}
   try { d = e.data.json() } catch { d = { body: e.data ? e.data.text() : '' } }
-  e.waitUntil(self.registration.showNotification(d.title || 'БРС', {
-    body: d.body || '', tag: d.tag || 'brs', icon: '/icon-192.png', badge: '/badge-96.png', actions: d.actions || [],
-    data: { url: d.url || '/', act: d.act || null, body: d.body || '' },
-  }))
+  e.waitUntil(Promise.all([
+    self.registration.showNotification(d.title || 'БРС', {
+      body: d.body || '', tag: d.tag || 'brs', icon: '/icon-192.png', badge: '/badge-96.png', actions: d.actions || [],
+      data: { url: d.url || '/', act: d.act || null, body: d.body || '' },
+    }),
+    // открытое приложение сразу подтянет ленту и данные
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => list.forEach((c) => c.postMessage({ type: 'push' }))),
+  ]))
 })
-const reopen = (url) => self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+// нажатие на уведомление: открытое приложение переходит на нужный экран, закрытое запускается сразу на нём
+const reopen = (url) => self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (list) => {
   const w = list.find((c) => 'focus' in c)
-  return w ? w.focus() : self.clients.openWindow(url)
+  if (!w) return self.clients.openWindow(url)
+  try { await w.focus() } catch { /* iOS может отказать, сообщение всё равно дойдёт */ }
+  w.postMessage({ type: 'nav', url })
 })
 self.addEventListener('notificationclick', (e) => {
   const n = e.notification

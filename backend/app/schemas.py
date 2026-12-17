@@ -1,7 +1,9 @@
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, computed_field
+import json
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from .prep import guess
 
@@ -99,6 +101,7 @@ class KmOut(KmIn, ORM):
     grader: str = ""  # кто проверил
     checked_at: datetime | None = None  # когда проверил
     feedback: str = ""  # комментарий проверяющего
+    wait_since: date | None = None  # с какого дня ждёт оценку
 
     @computed_field
     @property
@@ -238,3 +241,40 @@ class PulseOut(BaseModel):
     kms: int = 0  # сколько КМ связано
     disciplines: list[PulseDisciplineOut] = []  # что видел Пульс в прошлый раз
     hidden_kms: int = 0  # работы СДО, удалённые из КМ: обратно сами не вернутся
+
+
+class InboxOut(ORM):
+    id: int
+    title: str
+    body: str
+    kind: str
+    target: dict = {}
+    read: bool
+    created_at: datetime
+
+    @field_validator("target", mode="before")
+    @classmethod
+    def _parse(cls, v):
+        return json.loads(v) if isinstance(v, str) and v else (v or {})
+
+
+class InboxListOut(BaseModel):
+    items: list[InboxOut]
+    unread: int
+
+
+class InboxReadIn(BaseModel):
+    ids: list[int] = Field(default=[], max_length=200)
+    all: bool = False
+
+
+class SemesterOut(BaseModel):
+    id: int
+    name: str
+    archived_at: datetime
+    subjects: int = 0
+    kms: int = 0
+
+
+class SemesterIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)

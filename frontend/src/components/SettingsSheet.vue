@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bell, Check, ChevronRight, Download, KeyRound, LogOut, RefreshCw, Sparkles, TriangleAlert, Users } from 'lucide-vue-next'
+import { Archive, Bell, Check, ChevronRight, Download, KeyRound, LogOut, RefreshCw, Sparkles, Users } from 'lucide-vue-next'
 import { computed } from 'vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import FormGroup from '@/components/ui/FormGroup.vue'
@@ -26,7 +26,7 @@ const installHint = computed(() => {
 })
 async function logout() { ui.close(); await auth.logout() }
 async function reset() {
-  if (!confirm('Удалить все дисциплины, КМ и задачи? Это нельзя отменить.')) return
+  if (!confirm('Начать новый семестр? Текущие дисциплины, КМ и задачи уйдут в архив прошлых семестров, список станет пустым.')) return
   await data.resetSemester()
   ui.close()
 }
@@ -56,9 +56,11 @@ async function reset() {
       <button class="row tap" style="width: 100%" @click="logout"><LogOut :size="18" class="muted" /><span class="lb">Выйти</span></button>
     </FormGroup>
     <details class="danger-zone">
-      <summary><TriangleAlert :size="16" /> Опасная зона</summary>
-      <p class="muted">Начало нового семестра: все данные текущего будут удалены.</p>
-      <button class="btn danger block" @click="reset">Новый семестр: удалить все данные</button>
+      <summary><Archive :size="16" /> Семестры</summary>
+      <button v-if="data.semesters.length" class="card row tap" style="width: 100%" @click="ui.open('semesters')"><Archive :size="18" class="muted" /><span class="lb">Прошлые семестры: {{ data.semesters.length }}</span><ChevronRight :size="18" class="muted" style="margin-left: auto" /></button>
+      <p class="muted">Начало нового семестра: текущие дисциплины, КМ и задачи сохранятся в архиве, а список очистится.</p>
+      <p v-if="data.viewing !== null" class="muted">Сейчас открыт прошлый семестр. Вернись к текущему, чтобы начать новый.</p>
+      <button v-else class="btn danger block" @click="reset">Новый семестр</button>
     </details>
   </BottomSheet>
 </template>

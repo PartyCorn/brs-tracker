@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ChevronDown, ChevronRight, ArrowUpDown, Plus } from 'lucide-vue-next'
 import { computed } from 'vue'
+import ArchiveBanner from '@/components/ArchiveBanner.vue'
+import BellButton from '@/components/BellButton.vue'
 import TaskRow from '@/components/tasks/TaskRow.vue'
 import { cmpDate } from '@/lib/calc'
 import { daysFromToday } from '@/lib/dates'
@@ -47,7 +49,8 @@ function chooseSort() {
 
 <template>
   <div class="page">
-    <h1 class="title">Задания<span class="count">{{ active.length }}</span></h1>
+    <header class="page-head"><h1 class="title">Задания<span class="count">{{ active.length }}</span></h1><BellButton /></header>
+    <ArchiveBanner />
     <button class="sortbar" @click="chooseSort"><ArrowUpDown :size="16" />Сортировка {{ SORTS[sort] }}</button>
     <template v-if="sort === 'imp'"><TaskRow v-for="t in byImportance" :key="t.id" :task="t" /></template>
     <template v-else>
@@ -63,7 +66,7 @@ function chooseSort() {
 </template>
 
 <style scoped>
-.title { font-size: 1.9rem; color: var(--primary); margin-bottom: .6rem; }
+.title { font-size: 1.9rem; color: var(--primary); }
 .sortbar { display: flex; align-items: center; gap: .4rem; color: var(--primary); margin-bottom: 1rem; padding: .3rem 0; }
 .bucket { margin: 1rem 0 .4rem .3rem; font-size: .78rem; color: var(--muted); text-transform: uppercase; }
 .fin { display: flex; align-items: center; gap: .3rem; color: var(--primary); padding: 1rem .2rem; font-weight: 600; }

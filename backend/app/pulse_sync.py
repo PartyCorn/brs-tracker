@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import pulse, push
+from . import inbox, pulse, push
 from .db import SessionLocal
 from .models import Km, NotifPrefs, PulseAccount, PushSub, Subject, Task
 from .pulse_match import match_kms, natural_key, plain_text, same_work
@@ -98,7 +98,7 @@ def _untouched(db: Session, km: Km) -> bool:
 def _sync_kms(db: Session, uid: int, subject: Subject, works: list, links: dict) -> tuple[list, int, int, int]:
     """Работы СДО одной дисциплины → КМ. Возвращает (пары КМ/прежняя оценка, новых, обновлено, слито)."""
     works = [pk for pk in works if links.get("km:" + pk.module_id) != "skip"]
-    everything = db.scalars(select(Km).where(Km.user_id == uid).order_by(Km.pos, Km.id)).all()
+    everything = db.scalars(select(Km).where(Km.user_id == uid, Km.semester_id.is_(None)).order_by(Km.pos, Km.id)).all()
     linked = {k.pulse_id: k for k in everything if k.pulse_id}
     own = [k for k in everything if k.subject_id == subject.id and not k.pulse_id]
     last_pos = max((k.pos for k in everything if k.subject_id == subject.id), default=-1)
@@ -166,7 +166,7 @@ def _sync_kms(db: Session, uid: int, subject: Subject, works: list, links: dict)
 def apply(db: Session, account: PulseAccount, data: pulse.PulseData, *, send=push.send) -> dict:
     """Вносит данные Пульса в базу и возвращает, что изменилось."""
     uid = account.user_id
-    subjects = db.scalars(select(Subject).where(Subject.user_id == uid)).all()
+    subjects = db.scalars(select(Subject).where(Subject.user_id == uid, Subject.semester_id.is_(None))).all()
     by_id = {str(s.id): s for s in subjects}
     by_pulse = {s.pulse_id: s for s in subjects if s.pulse_id}
     links = load_links(account)
@@ -222,12 +222,12 @@ def apply(db: Session, account: PulseAccount, data: pulse.PulseData, *, send=pus
     )
     db.commit()
     sent = 0
-    if account.push_changes and account.last_sync is not None:
+    if account.last_sync is not None:  # лента ведётся всегда, push только если не выключен
         if changed:
-            sent = notify(db, uid, changed, send)
+            sent = notify(db, uid, changed, send, push_on=account.push_changes)
         appeared = [p for p in pending if p not in seen_before]
         if appeared:
-            sent += notify_pending(db, uid, len(appeared), send)
+            sent += notify_pending(db, uid, len(appeared), send, push_on=account.push_changes)
     account.last_sync = utcnow()
     account.status = "ok"
     account.message = ""
@@ -249,19 +249,16 @@ def _subscribers(db: Session, uid: int) -> list:
     return db.scalars(select(PushSub).where(PushSub.user_id == uid)).all()
 
 
-def notify_pending(db: Session, uid: int, count: int, send=push.send) -> int:
-    subs = _subscribers(db, uid)
-    if not subs:
-        return 0
-    return send(db, subs, "Новые дисциплины в Пульсе",
-                f"Выбери, что с ними делать: {count}. Настройки → Пульс МИРЭА", tag="pulse-new")
+def notify_pending(db: Session, uid: int, count: int, send=push.send, push_on: bool = True) -> int:
+    subs = _subscribers(db, uid) if push_on else []
+    return inbox.deliver(db, uid, subs, "Новые дисциплины в Пульсе",
+                         f"Выбери, что с ними делать: {count}. Настройки → Пульс МИРЭА",
+                         tag="pulse-new", kind="pulse", target={"to": "pulse"}, send=send)
 
 
-def notify(db: Session, uid: int, changed: list[tuple[Km, float | None]], send=push.send) -> int:
-    """Push об изменении оценки."""
-    subs = _subscribers(db, uid)
-    if not subs:
-        return 0
+def notify(db: Session, uid: int, changed: list[tuple[Km, float | None]], send=push.send, push_on: bool = True) -> int:
+    """Об изменении оценки: у каждой работы своя запись в ленте, push один."""
+    subs = _subscribers(db, uid) if push_on else []
 
     def line(km: Km, old: float | None) -> str:
         subject = db.get(Subject, km.subject_id)
@@ -270,18 +267,29 @@ def notify(db: Session, uid: int, changed: list[tuple[Km, float | None]], send=p
             return f"«{km.title}» по {name}: {_pts(km.got)}/{_pts(km.max_points)} б"
         return f"«{km.title}» по {name}: {_pts(old)} → {_pts(km.got)} б"
 
-    if len(changed) == 1:
-        km, old = changed[0]
+    def entry(km: Km, old: float | None) -> tuple[str, str]:
         if old is None:
             body = line(km, None)
             if km.grader:
                 body += f", оценил(а) {short_grader(km.grader)}"
-            return send(db, subs, "Вам оценили работу", body, tag=f"pulse-{km.id}")
-        return send(db, subs, "Балл изменился", line(km, old), tag=f"pulse-{km.id}")
+            return "Вам оценили работу", body
+        return "Балл изменился", line(km, old)
+
+    if len(changed) == 1:
+        km, old = changed[0]
+        title, body = entry(km, old)
+        return inbox.deliver(db, uid, subs, title, body, tag=f"pulse-{km.id}", kind="grade",
+                             target=inbox.km_target(km), send=send)
+    for km, old in changed:
+        title, body = entry(km, old)
+        inbox.add(db, uid, title, body, kind="grade", target=inbox.km_target(km))
+    if not subs:
+        return 0
     lines = [f"· {line(km, old)}" for km, old in changed[:3]]
     extra = len(changed) - len(lines)
     body = "\n".join(lines) + (f"\nи ещё {extra}" if extra > 0 else "")
-    return send(db, subs, "Изменения в Пульсе", body, tag=f"pulse-{len(changed)}")
+    return send(db, subs, "Изменения в Пульсе", body, tag=f"pulse-{len(changed)}",
+                url=inbox.target_url({"to": "inbox"}))
 
 
 async def sync_account(db: Session, account: PulseAccount, *, send=push.send) -> dict:

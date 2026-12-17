@@ -25,9 +25,9 @@ def _account(db: Session, user: User) -> PulseAccount:
 
 
 def _out(db: Session, acc: PulseAccount) -> PulseOut:
-    own = db.scalars(select(Subject).where(Subject.user_id == acc.user_id).order_by(Subject.id)).all()
+    own = db.scalars(select(Subject).where(Subject.user_id == acc.user_id, Subject.semester_id.is_(None)).order_by(Subject.id)).all()
     kms = db.scalar(select(func.count()).select_from(Km)
-                    .where(Km.user_id == acc.user_id, Km.pulse_id != "")) or 0
+                    .where(Km.user_id == acc.user_id, Km.semester_id.is_(None), Km.pulse_id != "")) or 0
     links = pulse_sync.load_links(acc)
     seen = pulse_sync.load_seen(acc)
     ids = {str(s.id) for s in own}
@@ -115,7 +115,7 @@ def prefs(b: PulsePrefsIn, db: Session = Depends(get_db), user: User = Depends(c
 def resolve(b: PulseResolveIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Что делать с дисциплинами Пульса: связать со своей, создать новую или не трогать."""
     acc = _account(db, user)
-    own = {str(s.id): s for s in db.scalars(select(Subject).where(Subject.user_id == user.id)).all()}
+    own = {str(s.id): s for s in db.scalars(select(Subject).where(Subject.user_id == user.id, Subject.semester_id.is_(None))).all()}
     seen = {d["id"]: d for d in pulse_sync.load_seen(acc)}
     links = pulse_sync.load_links(acc)
 

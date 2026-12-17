@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import ROOT, settings
 from . import scheduler
-from .routers import auth, data, diag, news, notify, pulse, update
+from .routers import auth, data, diag, inbox, news, notify, pulse, semesters, update
 
 
 @asynccontextmanager
@@ -33,6 +33,8 @@ app.include_router(diag.router)
 app.include_router(news.router)
 app.include_router(update.router)
 app.include_router(pulse.router)
+app.include_router(inbox.router)
+app.include_router(semesters.router)
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")  # иначе Chrome может не принять манифест
 

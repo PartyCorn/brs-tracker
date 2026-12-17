@@ -50,5 +50,5 @@ export async function flush(onReject: (m: string) => void): Promise<boolean> {
 
 export function forget() {
   sync.queue.splice(0)
-  for (const k of ['brs.queue', 'brs.ids', 'brs.data', 'brs.user', 'brs.party', 'brs.news']) localStorage.removeItem(k)
+  for (const k of ['brs.queue', 'brs.ids', 'brs.data', 'brs.user', 'brs.party', 'brs.news', 'brs.inbox', 'brs.sems']) localStorage.removeItem(k)
 }

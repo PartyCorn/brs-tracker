@@ -6,6 +6,8 @@ import { useData } from '@/stores/data'
 import { useUi } from '@/stores/ui'
 import { AWARDS } from './awards'
 import { cached, save } from './offline'
+import { appPrefs } from '@/stores/appPrefs'
+import { fact, facts, refreshFacts } from './facts'
 
 export const earned = () => cached<Party | null>('brs.party', null)
 
@@ -19,11 +21,13 @@ export function startParty() {
   const data = useData()
   const ui = useUi()
   const auth = useAuth()
-  watch(() => [data.loaded, data.subjects, data.kms, data.tasks], () => {
+  watch(() => appPrefs.theme, () => fact('theme')) // сменил тему: «Светлая сторона»
+  watch(() => auth.user?.login, (login) => { if (login) refreshFacts() }, { immediate: true })
+  watch(() => [data.loaded, data.viewing, data.subjects, data.kms, data.tasks, facts.value, data.semesters], () => {
     if (!data.loaded) return
-    if (!auth.user) return
+    if (!auth.user || data.viewing !== null) return // архив не празднуем
     const old = merge(earned(), auth.user.party)
-    const ctx = { list: data.statsList, kms: data.kms, tasks: data.tasks }
+    const ctx = { list: data.statsList, kms: data.kms, tasks: data.tasks, facts: facts.value, sems: data.semesters.length }
     const got = AWARDS.filter((a) => a[4](ctx))
     const closed = data.statsList.filter((e) => e.stats.secured).map((e) => e.subject.id)
     const fresh = got.filter((a) => !old?.awards.includes(a[0]))

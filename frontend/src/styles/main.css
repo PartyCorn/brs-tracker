@@ -19,6 +19,7 @@ small { color: var(--muted); }
 .page { max-width: 32rem; margin: 0 auto; padding: 1rem 1rem calc(var(--nav-h) + 2rem); }
 .page-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
 .page-head h1 { font-size: 1.9rem; }
+.page-head .acts { display: flex; gap: .5rem; }
 .muted { color: var(--muted); }
 .count { display: inline-block; vertical-align: middle; margin-left: .5rem; padding: .05rem .55rem; border-radius: 99px; background: var(--surface-3); color: var(--muted); font-size: .9rem; font-weight: 600; }
 .spin { animation: spin .8s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }

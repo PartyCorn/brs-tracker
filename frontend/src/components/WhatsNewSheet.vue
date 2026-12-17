@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
+import { fact } from '@/lib/facts'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import { CHANGELOG } from '@/changelog'
 import { useAuth } from '@/stores/auth'
@@ -7,7 +8,7 @@ import { useUi } from '@/stores/ui'
 
 const ui = useUi()
 const auth = useAuth()
-onMounted(() => auth.markSeen()) // показали один раз, дальше само не откроется
+onMounted(() => { auth.markSeen(); fact('news') }) // показали один раз, дальше само не откроется
 </script>
 
 <template>

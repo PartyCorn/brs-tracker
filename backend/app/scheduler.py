@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, select
 
-from . import pulse_sync, push
+from . import inbox, pulse_sync, push
 from .db import SessionLocal
 from .models import Km, NotifLog, NotifPrefs, PushSub, Subject, Task
 from .reminders import build_ask, build_digest, build_evening, collect
@@ -25,10 +25,8 @@ def tick(now_utc: datetime | None = None, send=push.send) -> int:
         db.execute(delete(NotifLog).where(NotifLog.sent_at < now_utc.replace(tzinfo=None) - timedelta(days=30)))
         for prefs in db.scalars(select(NotifPrefs).where(NotifPrefs.enabled)).all():
             subs = db.scalars(select(PushSub).where(PushSub.user_id == prefs.user_id)).all()
-            if not subs:
-                continue
             if prefs.mute_until and prefs.mute_until > now_utc.astimezone(timezone.utc).replace(tzinfo=None):
-                continue
+                subs = []  # пауза глушит push, а лента в приложении продолжает заполняться
             try:
                 tz = ZoneInfo(prefs.tz)
             except Exception:
@@ -36,7 +34,11 @@ def tick(now_utc: datetime | None = None, send=push.send) -> int:
             now = now_utc.astimezone(tz)
             seen = lambda key: db.scalar(select(NotifLog.id).where(NotifLog.user_id == prefs.user_id, NotifLog.key == key)) is not None
             mark = lambda key: (db.add(NotifLog(user_id=prefs.user_id, key=key)), db.commit())
-            rows = lambda m: db.scalars(select(m).where(m.user_id == prefs.user_id)).all()
+            rows = lambda m: db.scalars(select(m).where(m.user_id == prefs.user_id, m.semester_id.is_(None))).all()  # архив не трогаем
+            kms_by_id = {k.id: k for k in rows(Km)}
+            tasks_by_id = {t.id: t for t in rows(Task)}
+            where = lambda kind, ref: inbox.km_target(kms_by_id[ref]) if kind == "km" else inbox.task_target(tasks_by_id[ref])
+            put = lambda title, body, **kw: inbox.deliver(db, prefs.user_id, subs, title, body, send=send, **kw)
 
             hh, mm = map(int, prefs.digest_time.split(":"))
             start = datetime.combine(now.date(), time(hh, mm), tz)
@@ -46,27 +48,27 @@ def tick(now_utc: datetime | None = None, send=push.send) -> int:
                 items = collect(rows(Subject), rows(Km), rows(Task), prefs.skip_secured)
                 msg = build_digest(items, now.date(), prefs.big_lead)
                 if msg:
-                    sent += send(db, subs, msg[0], msg[1], tag="digest")
+                    sent += put(msg[0], msg[1], tag="digest", kind="digest", target=inbox.tab_target("events"))
                 week = sum(1 for i in items if 0 < (i.due - now.date()).days <= 7)
                 wkey = "overload:{}-{}".format(*now.isocalendar()[:2])
                 if prefs.overload and week >= 4 and not seen(wkey):
                     mark(wkey)
-                    sent += send(db, subs, "Впереди завал", f"Сроков за неделю: {week}. Начни что-то заранее.", tag="overload")
+                    sent += put("Впереди завал", f"Сроков за неделю: {week}. Начни что-то заранее.", tag="overload", kind="overload", target=inbox.tab_target("events"))
                 for it in items:  # «Ну что, сдал?»: на следующий день после срока и ещё раз, если просили напомнить
                     n = (now.date() - it.due).days
                     base = f"ask:{it.kind}:{it.ref}"
                     if it.kind and 1 <= n <= 3 and (n == 1 and not seen(base) or seen(f"{base}:again:{now.date()}")):
                         mark(base)
                         title, body = build_ask(it, n)
-                        sent += send(db, subs, title, body, tag=base, act={"kind": it.kind, "id": it.ref, "src": "ask"}, actions=ASK_ACTIONS)
-                for k in rows(Km):
+                        sent += put(title, body, tag=base, kind="ask", target=where(it.kind, it.ref), act={"kind": it.kind, "id": it.ref, "src": "ask"}, actions=ASK_ACTIONS)
+                for k in kms_by_id.values():
                     if not prefs.wait_days or k.status != "wait" or not k.wait_since:
                         continue
                     n = (now.date() - k.wait_since).days
                     skey = f"stale:{k.id}:{n // prefs.wait_days}"
                     if n >= prefs.wait_days and not seen(skey):
                         mark(skey)
-                        sent += send(db, subs, "Оценка зависла", f"{k.title}: ждёт уже {n} дн. Стоит уточнить.", tag=f"stale-{k.id}")
+                        sent += put("Оценка зависла", f"{k.title}: ждёт уже {n} дн. Стоит уточнить.", tag=f"stale-{k.id}", kind="stale", target=inbox.km_target(k))
 
             if prefs.evening:
                 eh, em = map(int, prefs.evening_time.split(":"))
@@ -77,7 +79,7 @@ def tick(now_utc: datetime | None = None, send=push.send) -> int:
                     items = collect(rows(Subject), rows(Km), rows(Task), prefs.skip_secured)
                     msg = build_evening(items, now.date())
                     if msg:
-                        sent += send(db, subs, msg[0], msg[1], tag="evening")
+                        sent += put(msg[0], msg[1], tag="evening", kind="evening", target=inbox.tab_target("events"))
 
             for t in rows(Task):
                 if t.done or not t.remind_at:
@@ -86,7 +88,7 @@ def tick(now_utc: datetime | None = None, send=push.send) -> int:
                 key = f"remind:{t.id}:{t.remind_at}"
                 if at <= now < at + REMIND_WINDOW and not seen(key):
                     mark(key)
-                    sent += send(db, subs, "Напоминание", t.title, tag=f"task-{t.id}", act={"kind": "task", "id": t.id, "src": "remind"}, actions=[{"action": "done", "title": "Готово"}, {"action": "snooze", "title": "Завтра"}])
+                    sent += put("Напоминание", t.title, tag=f"task-{t.id}", kind="remind", target=inbox.task_target(t), act={"kind": "task", "id": t.id, "src": "remind"}, actions=[{"action": "done", "title": "Готово"}, {"action": "snooze", "title": "Завтра"}])
     return sent
 
 

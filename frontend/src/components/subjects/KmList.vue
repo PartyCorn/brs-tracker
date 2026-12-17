@@ -56,7 +56,7 @@ function drag(e: PointerEvent, id: number) {
           <span v-if="k.status === 'wait'" class="chip">ждёт оценки</span>
           <span v-if="kmRetake(k)" class="chip warn">можно переписать</span>
           <span v-if="!k.counts" class="chip">вне допуска</span>
-          <span v-if="k.grader" class="chip">оценил(а) {{ shortName(k.grader) }}<template v-if="k.checked_at"> · {{ fmtDay(k.checked_at) }}</template></span>
+          <span v-if="k.grader" class="chip who"><span class="nm">оценил(а) {{ shortName(k.grader) }}</span><span v-if="k.checked_at" class="dt">· {{ fmtDay(k.checked_at) }}</span></span>
         </div>
       </div>
       <div class="pts">
@@ -72,6 +72,10 @@ function drag(e: PointerEvent, id: number) {
 .grip { touch-action: none; color: var(--muted); padding: .4rem .1rem; cursor: grab; display: grid; }
 .km.moving { background: var(--surface-3); box-shadow: 0 6px 18px var(--shadow); z-index: 2; }
 .chips { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .25rem; }
-.pts { text-align: right; } .pts b { display: block; }
+.pts { flex: none; text-align: right; white-space: nowrap; } .pts b { display: block; }
+/* длинное имя сокращается многоточием, дата остаётся целой и не заходит под баллы */
+.chip.who { max-width: 100%; min-width: 0; }
+.chip.who .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chip.who .dt { flex: none; }
 .add { width: 100%; justify-content: center; color: var(--primary); font-weight: 600; }
 </style>

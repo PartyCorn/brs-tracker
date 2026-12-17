@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { fact } from '@/lib/facts'
 import { ChevronRight, KeyRound, LogIn, RefreshCw, Unlink } from 'lucide-vue-next'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '@/api'
@@ -43,6 +44,7 @@ async function submit() {
     login.value = st.login || login.value
     if (st.status === 'ok') {
       password.value = ''
+      fact('pulse')
       ui.toast('Вход в Пульс выполнен')
       await sync()
     }
@@ -196,7 +198,7 @@ const lastSync = computed(() => {
 
       <FormGroup title="Что обновлять">
         <ToggleRow v-model="st.scores" label="Баллы дисциплин" hint="выключи, если вёл баллы руками" />
-        <ToggleRow v-model="st.push_changes" label="Push при новой оценке" hint="когда проверяющий поставил балл" />
+        <ToggleRow v-model="st.push_changes" label="Push при новой оценке" hint="когда проверяющий поставил балл; в ленте уведомлений запись остаётся и без push" />
       </FormGroup>
 
       <button class="btn block out" @click="unlink"><Unlink :size="18" />Выйти из Пульса</button>

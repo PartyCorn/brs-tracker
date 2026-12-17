@@ -31,6 +31,15 @@ class AuthSession(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
+class Semester(Base):
+    """Архивный семестр. Текущий нигде не хранится: у его дисциплин, КМ и задач semester_id пустой."""
+    __tablename__ = "semesters"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", **CASCADE), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    archived_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
 class Subject(Base):
     __tablename__ = "subjects"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -49,6 +58,7 @@ class Subject(Base):
     pulse_pass: Mapped[float | None] = mapped_column(default=None)  # проходной балл (осталось от старых баз)
     pulse_ctl: Mapped[float | None] = mapped_column(default=None)  # текущий контроль по Пульсу
     pulse_url: Mapped[str] = mapped_column(Text, default="", server_default="")  # курс СДО этой дисциплины
+    semester_id: Mapped[int | None] = mapped_column(ForeignKey("semesters.id", **CASCADE), default=None, index=True)  # пусто: текущий семестр
 
 
 class Km(Base):
@@ -76,6 +86,7 @@ class Km(Base):
     grader: Mapped[str] = mapped_column(String(120), default="", server_default="")  # кто проверил в Пульсе
     checked_at: Mapped[datetime | None] = mapped_column(default=None)  # когда поставили оценку
     feedback: Mapped[str] = mapped_column(Text, default="", server_default="")  # комментарий проверяющего
+    semester_id: Mapped[int | None] = mapped_column(ForeignKey("semesters.id", **CASCADE), default=None, index=True)  # как у дисциплины
 
 
 class Task(Base):
@@ -95,6 +106,7 @@ class Task(Base):
     remind_at: Mapped[str | None] = mapped_column(String(16), default=None)  # местное время YYYY-MM-DDTHH:MM
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+    semester_id: Mapped[int | None] = mapped_column(ForeignKey("semesters.id", **CASCADE), default=None, index=True)  # как у дисциплины или КМ
 
 
 class PushSub(Base):
@@ -135,6 +147,19 @@ class NotifLog(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", **CASCADE), index=True)
     key: Mapped[str] = mapped_column(String(100))
     sent_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Inbox(Base):
+    """Лента уведомлений в приложении: всё, что ушло push, остаётся здесь."""
+    __tablename__ = "inbox"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", **CASCADE), index=True)
+    title: Mapped[str] = mapped_column(String(120))
+    body: Mapped[str] = mapped_column(Text, default="", server_default="")
+    kind: Mapped[str] = mapped_column(String(16), default="info", server_default="info")  # grade, digest, evening, ...
+    target: Mapped[str] = mapped_column(Text, default="", server_default="")  # JSON: куда вести по нажатию
+    read: Mapped[bool] = mapped_column(default=False, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
 
 
 class Secret(Base):

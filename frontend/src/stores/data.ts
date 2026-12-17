@@ -1,13 +1,14 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch, type Ref } from 'vue'
 import { api } from '@/api'
-import { byImportance, calcSubject, kmTaskDates } from '@/lib/calc'
+import { byImportance, calcSubject, kmBad, kmTaskDates } from '@/lib/calc'
 import { cached, flush, save, sync } from '@/lib/offline'
 import { useUi } from '@/stores/ui'
-import type { Km, KmIn, Subject, SubjectIn, Task, TaskIn } from '@/types'
+import { fact, facts } from '@/lib/facts'
+import type { Km, KmIn, Semester, Subject, SubjectIn, Task, TaskIn } from '@/types'
 
-async function upsert<T extends { id: number }>(list: Ref<T[]>, path: string, body: object, id?: number): Promise<T> {
-  const r = id ? await api<T>('PUT', `${path}/${id}`, body) : await api<T>('POST', path, body)
+async function upsert<T extends { id: number }>(list: Ref<T[]>, path: string, body: object, id?: number, query = ''): Promise<T> {
+  const r = id ? await api<T>('PUT', `${path}/${id}`, body) : await api<T>('POST', path + query, body)
   const i = list.value.findIndex((x) => x.id === r.id)
   if (i >= 0) list.value[i] = r
   else list.value.push(r)
@@ -29,6 +30,11 @@ export const useData = defineStore('data', () => {
   const kms = ref<Km[]>([])
   const tasks = ref<Task[]>([])
   const loaded = ref(false)
+  const semesters = ref<Semester[]>(cached<Semester[]>('brs.sems', [])) // прошлые семестры
+  const viewing = ref<number | null>(null) // null: текущий семестр, иначе id архивного
+  const viewName = computed(() => semesters.value.find((x) => x.id === viewing.value)?.name ?? '')
+  // новое создаётся в том семестре, который открыт
+  const inSem = () => (viewing.value !== null ? `?sem=${viewing.value}` : '')
 
   // дисциплины со статистикой, самые важные первыми
   const statsList = computed(() =>
@@ -36,37 +42,71 @@ export const useData = defineStore('data', () => {
   )
   const rank = computed(() => new Map(statsList.value.map((e, i) => [e.subject.id, i])))
 
+  // КМ вышла из ожидания с баллом: если ждали две недели и больше, это «Дождался»
+  function noticeWaited(prev: Km[], next: Km[]) {
+    const was = new Map(prev.filter((k) => k.status === 'wait' && k.wait_since).map((k) => [k.id, k.wait_since as string]))
+    for (const k of next) {
+      const since = was.get(k.id)
+      if (since && k.status !== 'wait' && k.got !== null && (Date.now() - new Date(since).getTime()) / 864e5 >= 14) fact('waited')
+    }
+  }
+  // правки в прошлом семестре
+  const touch = () => { if (viewing.value !== null) fact('rat') }
+
   async function load() {
     type D = { subjects: Subject[]; kms: Km[]; tasks: Task[] }
+    const queued = sync.queue.length
     await flush((m) => useUi().toast(m))
+    if (queued && !sync.queue.length) fact('offline') // правки, сделанные без сети, дошли до сервера
     const local = cached<D | null>('brs.data', null)
+    // архив всегда берём с сервера: копия на устройстве только у текущего семестра
     // пока очередь не отправлена, локальная копия новее серверной
-    const d = sync.queue.length && local ? local : await api<D>('GET', '/api/data').catch((e) => { if (local) return local; throw e })
+    const d = viewing.value !== null ? await api<D>('GET', `/api/data?sem=${viewing.value}`) : sync.queue.length && local ? local : await api<D>('GET', '/api/data').catch((e) => { if (local) return local; throw e })
+    if (viewing.value === null) noticeWaited(kms.value, d.kms)
     subjects.value = d.subjects
     kms.value = d.kms
     tasks.value = d.tasks
     loaded.value = true
   }
 
-  watch([subjects, kms, tasks], () => save('brs.data', { subjects: subjects.value, kms: kms.value, tasks: tasks.value }), { deep: true })
+  async function loadSemesters() {
+    try { semesters.value = await api<Semester[]>('GET', '/api/semesters'); save('brs.sems', semesters.value) } catch { /* без сети остаётся прежний список */ }
+  }
+  /** Открывает архивный семестр или возвращает к текущему (null). */
+  async function view(id: number | null) {
+    if (id === viewing.value) return
+    const prev = viewing.value
+    viewing.value = id
+    if (id !== null) fact('time')
+    try { await load() } catch (e) { viewing.value = prev; throw e }
+  }
 
-  const saveSubject = (body: SubjectIn, id?: number) => upsert(subjects, '/api/subjects', body, id)
+  watch([subjects, kms, tasks], () => viewing.value === null && save('brs.data', { subjects: subjects.value, kms: kms.value, tasks: tasks.value }), { deep: true })
+
+  const saveSubject = (body: SubjectIn, id?: number) => (touch(), upsert(subjects, '/api/subjects', body, id, inSem()))
   async function removeSubject(id: number) {
+    touch()
     await api('DELETE', `/api/subjects/${id}`)
     subjects.value = subjects.value.filter((s) => s.id !== id)
     kms.value = kms.value.filter((k) => k.subject_id !== id)
     tasks.value = tasks.value.filter((t) => t.subject_id !== id)
   }
 
-  const saveTask = (body: TaskIn, id?: number) => upsert(tasks, '/api/tasks', body, id)
+  const saveTask = (body: TaskIn, id?: number) => (touch(), upsert(tasks, '/api/tasks', body, id, inSem()))
   async function removeTask(id: number) {
+    touch()
     await api('DELETE', `/api/tasks/${id}`)
     tasks.value = tasks.value.filter((t) => t.id !== id)
   }
 
   async function saveKm(body: KmIn, id?: number, opts: { createTask?: boolean } = {}) {
     const old = id ? kms.value.find((k) => k.id === id) : undefined
+    const before = old && { got: old.got, bad: kmBad(old) }
+    const prevList = old ? [{ ...old }] : []
+    touch()
     const km = await upsert(kms, '/api/kms', body, id)
+    noticeWaited(prevList, [km])
+    if (before?.bad && before.got !== null && km.got !== null && km.got > before.got) fact('redo')
     if (!old && opts.createTask) {
       await saveTask({ subject_id: km.subject_id, km_id: km.id, title: km.title, ...kmTaskDates(km), done: false, star: false, note: '', prep: km.prep, lead: km.lead, remind_at: null })
     }
@@ -88,6 +128,7 @@ export const useData = defineStore('data', () => {
     return km
   }
   async function removeKm(id: number) {
+    touch()
     await api('DELETE', `/api/kms/${id}`)
     kms.value = kms.value.filter((k) => k.id !== id)
     tasks.value.forEach((t) => { if (t.km_id === id) t.km_id = null })
@@ -106,12 +147,34 @@ export const useData = defineStore('data', () => {
     else if (t.done && km.status === 'done' && km.got === null) await saveKm({ ...kmBody(km), status: 'open' }, km.id)
   }
 
+  /** Новый семестр: текущие данные уходят в архив, список становится пустым. */
   async function resetSemester() {
     await api('POST', '/api/reset')
     subjects.value = []
     kms.value = []
     tasks.value = []
+    await loadSemesters()
+  }
+  async function renameSemester(id: number, name: string) {
+    const r = await api<Semester>('PUT', `/api/semesters/${id}`, { name })
+    const i = semesters.value.findIndex((x) => x.id === id)
+    if (i >= 0) semesters.value[i] = r
+    save('brs.sems', semesters.value)
+  }
+  /** Семестр становится текущим, прежний текущий уходит в архив. */
+  async function restoreSemester(id: number) {
+    await api('POST', `/api/semesters/${id}/restore`)
+    fact('time')
+    fact(facts.value.includes('restore1') ? 'restore2' : 'restore1')
+    viewing.value = null
+    await load()
+    await loadSemesters()
+  }
+  async function removeSemester(id: number) {
+    await api('DELETE', `/api/semesters/${id}`)
+    if (viewing.value === id) await view(null)
+    await loadSemesters()
   }
 
-  return { loaded, subjects, kms, tasks, statsList, rank, load, saveSubject, removeSubject, saveKm, removeKm, reorderKms, saveTask, removeTask, toggleTask, resetSemester }
+  return { loaded, semesters, viewing, viewName, loadSemesters, view, renameSemester, restoreSemester, removeSemester, subjects, kms, tasks, statsList, rank, load, saveSubject, removeSubject, saveKm, removeKm, reorderKms, saveTask, removeTask, toggleTask, resetSemester }
 })

@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
 export type Tab = 'subjects' | 'tasks' | 'events'
-export type SheetName = 'subject' | 'subjectForm' | 'kmForm' | 'taskForm' | 'picker' | 'settings' | 'eventsSettings' | 'notify' | 'pulse' | 'whatsNew' | 'password' | 'users' | 'wrapped' | 'awards'
+export type SheetName = 'subject' | 'subjectForm' | 'kmForm' | 'taskForm' | 'picker' | 'settings' | 'eventsSettings' | 'notify' | 'pulse' | 'whatsNew' | 'password' | 'users' | 'wrapped' | 'awards' | 'inbox' | 'semesters'
 export interface Sheet { id: number; name: SheetName; props: Record<string, any>; leaving?: boolean }
 
 /** Состояние интерфейса: вкладка, стопка шторок, уведомление. */
@@ -37,6 +37,19 @@ export const useUi = defineStore('ui', () => {
     window.setTimeout(() => { stack.value = stack.value.filter((x) => x.id !== s.id) }, 240)
     return true
   }
+  /** Закрывает все шторки разом и ждёт, пока история браузера откатится. */
+  async function closeAll() {
+    const live = stack.value.filter((x) => !x.leaving)
+    if (!live.length) return
+    live.forEach((x) => { x.leaving = true })
+    window.setTimeout(() => { stack.value = stack.value.filter((x) => !live.includes(x)) }, 240)
+    skip++
+    await new Promise<void>((ok) => {
+      const t = window.setTimeout(ok, 500)
+      window.addEventListener('popstate', () => { clearTimeout(t); ok() }, { once: true })
+      history.go(-live.length)
+    })
+  }
   function close() {
     if (!drop()) return
     skip++
@@ -61,5 +74,5 @@ export const useUi = defineStore('ui', () => {
     clearTimeout(timer)
     a?.run()
   }
-  return { tab, stack, toastMsg, toastAct, toastErr, runToast, awards, celebrate, open, replace, close, toast }
+  return { tab, stack, toastMsg, toastAct, toastErr, runToast, awards, celebrate, open, replace, close, closeAll, toast }
 })

@@ -3,6 +3,10 @@ import { CalendarRange, LayoutGrid, ListChecks } from 'lucide-vue-next'
 import { onMounted, watch } from 'vue'
 import AwardBanner from '@/components/AwardBanner.vue'
 import { loadNews, news } from '@/lib/news'
+import { inbox, loadInbox } from '@/lib/inbox'
+import { openTarget, parseTarget } from '@/lib/nav'
+import InboxSheet from '@/components/InboxSheet.vue'
+import SemestersSheet from '@/components/SemestersSheet.vue'
 import AwardsSheet from '@/components/AwardsSheet.vue'
 import { startParty } from '@/lib/party'
 import { setApiHandlers } from '@/api'
@@ -37,7 +41,7 @@ const ui = useUi()
 const sheets: Record<SheetName, any> = {
   subject: SubjectSheet, subjectForm: SubjectForm, kmForm: KmForm, taskForm: TaskForm,
   picker: PickerSheet, settings: SettingsSheet, eventsSettings: EventsSettings, notify: NotifySheet, pulse: PulseSheet,
-  whatsNew: WhatsNewSheet, password: PasswordSheet, users: UsersSheet, wrapped: WrappedSheet, awards: AwardsSheet,
+  whatsNew: WhatsNewSheet, password: PasswordSheet, users: UsersSheet, wrapped: WrappedSheet, awards: AwardsSheet, inbox: InboxSheet, semesters: SemestersSheet,
 }
 const tabs: { id: Tab; label: string; icon: any }[] = [
   { id: 'subjects', label: 'Дисциплины', icon: LayoutGrid },
@@ -46,7 +50,7 @@ const tabs: { id: Tab; label: string; icon: any }[] = [
 ]
 
 startParty()
-watch(() => auth.user, (u) => { if (!u) { data.loaded = false; news.value = []; ui.awards = [] } else loadNews() })
+watch(() => auth.user, (u) => { if (!u) { data.loaded = false; data.viewing = null; data.semesters = []; news.value = []; inbox.value = []; ui.awards = [] } else { loadNews(); loadInbox(); data.loadSemesters() } })
 setApiHandlers(() => { auth.user = null }, (m) => ui.toast(m, undefined, true))
 onMounted(async () => {
   await auth.check()
@@ -57,11 +61,23 @@ onMounted(async () => {
     const go = new URLSearchParams(location.search).get('go')
     if (go === 'events') ui.tab = 'events'
     if (go === 'task') { ui.tab = 'tasks'; ui.open('taskForm') }
-    if (go) history.replaceState(history.state, '', '/')
+    // открыто по нажатию на push: сразу на нужный экран
+    const { target, n } = parseTarget(new URLSearchParams(location.search))
+    if (go || target) history.replaceState(history.state, '', '/')
+    if (target) openTarget(target, { read: n, push: true })
   }
 })
 // сеть вернулась или приложение открыли снова: досылаем и обновляем
-const resync = () => { if (auth.user) { data.load().catch(() => {}); loadNews() } }
+const resync = () => { if (auth.user) { data.load().catch(() => {}); loadNews(); loadInbox() } }
+// приложение уже открыто: служба уведомлений сообщает о новом push и о нажатии на него
+navigator.serviceWorker?.addEventListener('message', (e) => {
+  if (!auth.user) return
+  if (e.data?.type === 'push') resync()
+  if (e.data?.type === 'nav') {
+    const { target, n } = parseTarget(new URL(e.data.url, location.origin).searchParams)
+    if (target) openTarget(target, { fresh: true, read: n, push: true })
+  }
+})
 window.addEventListener('online', resync)
 window.addEventListener('offline', () => { sync.offline = true })
 document.addEventListener('visibilitychange', () => { if (!document.hidden) resync() })
