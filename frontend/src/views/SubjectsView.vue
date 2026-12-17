@@ -3,6 +3,8 @@ import { CircleCheck, Flame, Hourglass, Plus, Settings } from 'lucide-vue-next'
 import { computed } from 'vue'
 import ArchiveBanner from '@/components/ArchiveBanner.vue'
 import BellButton from '@/components/BellButton.vue'
+import RecapCard from '@/components/RecapCard.vue'
+import { recapHint } from '@/lib/recapPromo'
 import NewsCards from '@/components/NewsCards.vue'
 import NowCard from '@/components/NowCard.vue'
 import { appPrefs } from '@/stores/appPrefs'
@@ -22,9 +24,10 @@ const working = computed(() => data.statsList.length - closed.value - hot.value)
   <div class="page">
     <header class="page-head">
       <h1>Дисциплины<span class="count">{{ data.subjects.length }}</span></h1>
-      <div class="acts"><BellButton /><button class="icon-btn" aria-label="Настройки" @click="ui.open('settings')"><Settings :size="20" /></button></div>
+      <div class="acts"><BellButton /><button class="icon-btn hintdot" aria-label="Настройки" @click="ui.open('settings')"><Settings :size="20" /><i v-if="recapHint" /></button></div>
     </header>
     <ArchiveBanner />
+    <RecapCard />
     <NewsCards />
     <InstallBanner />
     <div class="counters">
@@ -41,6 +44,8 @@ const working = computed(() => data.statsList.length - closed.value - hot.value)
 </template>
 
 <style scoped>
+.hintdot { position: relative; }
+.hintdot i { position: absolute; top: .45rem; right: .45rem; width: .55rem; height: .55rem; border-radius: 50%; background: var(--primary); border: 2px solid var(--bg); box-sizing: content-box; }
 .acts { display: flex; gap: .5rem; }
 .counters { display: grid; grid-template-columns: repeat(3, 1fr); gap: .6rem; margin-bottom: 1rem; }
 .counters .card { padding: .7rem .8rem; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0 .5rem; }

@@ -30,8 +30,9 @@ export interface Recap {
 /** «Осенний семестр 2026/27»: с августа по январь осень, дальше весна */
 export function semesterLabel(d = new Date()) {
   const m = d.getMonth() + 1
+  const autumn = m >= 8 || m === 1 || (m === 2 && d.getDate() <= 15) // сессия тянется до середины февраля
   const start = m >= 8 ? d.getFullYear() : d.getFullYear() - 1
-  return `${m >= 8 || m === 1 ? 'Осенний' : 'Весенний'} семестр ${start}/${String(start + 1).slice(2)}`
+  return `${autumn ? 'Осенний' : 'Весенний'} семестр ${start}/${String(start + 1).slice(2)}`
 }
 
 export function buildRecap(input: { name: string; list: { subject: Subject; stats: Stats }[]; kms: Km[]; tasks: Task[]; awards: string[] }): Recap {

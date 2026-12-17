@@ -1,7 +1,7 @@
 import { watchEffect } from 'vue'
 import { persisted } from '@/lib/persist'
 
-export const appPrefs = persisted('brs.app', { theme: 'dark', accent: '', vibro: true, now: false })
+export const appPrefs = persisted('brs.app', { theme: 'dark', accent: '', vibro: true, now: false, fx: true, recapOff: '', recapSeen: '' })
 
 const light = window.matchMedia('(prefers-color-scheme: light)')
 const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))

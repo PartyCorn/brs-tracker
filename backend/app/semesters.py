@@ -8,8 +8,8 @@ from .models import Km, Semester, Subject, Task
 
 
 def semester_name(today: date) -> str:
-    """«Осенний семестр 2026/27»: с августа по январь осень, дальше весна."""
-    autumn = today.month >= 8 or today.month == 1
+    """«Осенний семестр 2026/27»: с августа по середину февраля осень, дальше весна."""
+    autumn = today.month >= 8 or today.month == 1 or (today.month == 2 and today.day <= 15)  # сессия до середины февраля
     start = today.year if today.month >= 8 else today.year - 1
     return f"{'Осенний' if autumn else 'Весенний'} семестр {start}/{(start + 1) % 100:02d}"
 

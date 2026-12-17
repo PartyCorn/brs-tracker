@@ -5,6 +5,7 @@ import AwardBanner from '@/components/AwardBanner.vue'
 import { loadNews, news } from '@/lib/news'
 import { inbox, loadInbox } from '@/lib/inbox'
 import { openTarget, parseTarget } from '@/lib/nav'
+import SeasonalFx from '@/components/SeasonalFx.vue'
 import InboxSheet from '@/components/InboxSheet.vue'
 import SemestersSheet from '@/components/SemestersSheet.vue'
 import AwardsSheet from '@/components/AwardsSheet.vue'
@@ -100,5 +101,6 @@ window.addEventListener('keydown', (e) => { if (e.key === 'Escape') ui.close() }
       <component :is="sheets[s.name]" v-for="s in ui.stack" :key="s.id" v-bind="s.props" />
     </template>
   </template>
+  <SeasonalFx />
   <div v-if="ui.toastMsg" class="toast" :class="{ err: ui.toastErr }"><span>{{ ui.toastMsg }}</span><button v-if="ui.toastAct" class="tact" @click="ui.runToast()">{{ ui.toastAct.label }}</button></div>
 </template>

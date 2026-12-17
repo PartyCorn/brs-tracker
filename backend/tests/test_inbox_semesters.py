@@ -22,6 +22,8 @@ def test_target_url_and_names():
     assert inbox.target_url(None) == "/"
     assert semester_name(date(2026, 12, 16)) == "Осенний семестр 2026/27"
     assert semester_name(date(2027, 1, 20)) == "Осенний семестр 2026/27"
+    assert semester_name(date(2027, 2, 10)) == "Осенний семестр 2026/27"
+    assert semester_name(date(2027, 2, 20)) == "Весенний семестр 2026/27"
     assert semester_name(date(2027, 5, 20)) == "Весенний семестр 2026/27"
 
 
