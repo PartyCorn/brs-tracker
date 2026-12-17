@@ -6,6 +6,8 @@ venv/
 *.db
 *.sqlite3
 dist/
+# сборка фронтенда (vite outDir); в образе она собирается заново в Dockerfile
+backend/static/
 .pytest_cache/
 .DS_Store
 Thumbs.db
