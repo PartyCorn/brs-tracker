@@ -1,10 +1,11 @@
 import { SUBJECT_COLORS } from '@/config'
-import type { Km, Prep, Subject, Task } from '@/types'
-import { cmpDate, kmDue, kmTaskDates } from './calc'
+import type { Km, Prep, Subject, SubjectEvent, Task } from '@/types'
+import { calcSubject, cmpDate, kmDue, kmTaskDates } from './calc'
+import { EV_NAMES, needPoints } from './subjectEvents'
 import { daysFromToday, fmtShort, today } from './dates'
 
 export interface EvPrefs {
-  kind: 'all' | 'km' | 'task' // фильтр по типу
+  kind: 'all' | 'km' | 'task' | 'ev' // фильтр по типу
   showDone: boolean
   flags: boolean
   group: 'time' | 'subject'
@@ -14,7 +15,7 @@ export const EV_DEFAULTS: EvPrefs = { kind: 'all', showDone: false, flags: true,
 
 export interface EvItem {
   key: string
-  kind: 'km' | 'task'
+  kind: 'km' | 'task' | 'ev'
   id: number
   subjectId: number | null
   subject: string
@@ -39,7 +40,7 @@ export const subjectColor = (subjects: Subject[], id: number | null) => {
   return i < 0 ? '#6b7280' : SUBJECT_COLORS[i % SUBJECT_COLORS.length]
 }
 
-export function buildItems(subjects: Subject[], kms: Km[], tasks: Task[], prefs: EvPrefs): EvItem[] {
+export function buildItems(subjects: Subject[], kms: Km[], tasks: Task[], prefs: EvPrefs, events: SubjectEvent[] = []): EvItem[] {
   const name = (id: number | null) => subjects.find((s) => s.id === id)?.name ?? 'Без дисциплины'
   const base = (subjectId: number | null) => ({ subjectId, subject: name(subjectId), color: subjectColor(subjects, subjectId) })
   const out: EvItem[] = kms.map((k) => ({
@@ -58,6 +59,17 @@ export function buildItems(subjects: Subject[], kms: Km[], tasks: Task[], prefs:
       ...base(t.subject_id), key: 't' + t.id, kind: 'task', id: t.id, title: t.title,
       start: t.start ?? t.deadline, end: t.deadline ?? t.start, flag: null, due: t.deadline,
       state: t.done ? 'done' : 'open', points: '', prep: t.prep_eff,
+    })
+  }
+  // консультации, зачёты и экзамены работают как сроки: у каждого дата, время и сколько баллов нужно
+  for (const e of events) {
+    const s = subjects.find((x) => x.id === e.subject_id)
+    if (!s) continue
+    const need = needPoints(e.kind, s, calcSubject(s, kms))
+    out.push({
+      ...base(s.id), key: 'e' + e.id, kind: 'ev', id: e.id, title: EV_NAMES[e.kind],
+      start: e.day, end: e.day, flag: null, due: e.day, state: e.day >= today() ? 'open' : 'done',
+      points: [e.time, e.room, need?.short].filter(Boolean).join(' · '), prep: 'big',
     })
   }
   return out

@@ -25,7 +25,8 @@ const range = computed(() => fmtRange(p.item.start, p.item.end))
         <span v-if="showSubject" class="subj">{{ item.subject }}</span>
         <span v-if="range" class="m"><CalendarRange :size="12" />{{ range }}</span>
         <span v-if="flags && item.flag" class="m flag"><Flag :size="12" />{{ fmtShort(item.flag) }}</span>
-        <span v-if="item.prep === 'big' && item.state === 'open'" class="m big"><Layers :size="12" />большое</span>
+        <span v-if="item.kind === 'ev'" class="m big"><GraduationCap :size="12" />контроль</span>
+        <span v-else-if="item.prep === 'big' && item.state === 'open'" class="m big"><Layers :size="12" />большое</span>
         <span v-if="item.prep === 'class'" class="m"><GraduationCap :size="12" />на паре</span>
         <span v-if="item.points && item.points !== '–/0'" class="m">{{ item.points }}</span>
       </span>

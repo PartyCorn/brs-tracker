@@ -132,3 +132,30 @@ def build_ask(it: Item, n: int) -> tuple[str, str]:
     """Через n дней после срока: сдал или нет."""
     when = "вчера" if n == 1 else f"{n} {days_word(n)} назад"
     return "Ну что, сдал?", f"{it.label}: срок был {when}."
+
+
+EVENT_NAMES = {"consult": "Консультация", "credit": "Зачёт", "course": "Курсовая", "exam": "Экзамен"}
+EXAM_MAX = 40  # как CFG.exam на фронтенде
+
+
+def need_points(subject, kms, kind: str) -> str:
+    """Сколько баллов нужно на экзамене или зачёте, чтобы закрыть цель. Для консультации и сданного контроля пусто."""
+    if kind in ("consult", "course") or subject.exam is not None:  # курсовая оценивается отдельно
+        return ""
+    ctl = sum(k.got or 0 for k in kms if k.subject_id == subject.id and _ok(k))
+    thr = THR["4" if subject.goal == "45" else "3" if subject.goal == "z" else subject.goal]
+    need = math.ceil(round(thr - (subject.att + subject.ach + subject.exam_bonus + ctl), 2) - 1e-9)
+    what = "на экзамене" if kind == "exam" else "на зачёте"
+    if need <= 0:
+        return "Для цели баллов уже хватает"
+    if need > EXAM_MAX:
+        return f"Цель уже недостижима: нужно {need}, а максимум {EXAM_MAX}"
+    return f"Для цели нужно {need} из {EXAM_MAX} {what}"
+
+
+def build_event_alert(kind: str, name: str, day: date, time: str, room: str, today: date, need: str) -> tuple[str, str]:
+    """Уведомление перед консультацией, зачётом или экзаменом."""
+    n = (day - today).days
+    when = "сегодня" if n == 0 else "завтра" if n == 1 else f"через {n} {days_word(n)}"
+    place = ", ".join(x for x in (day.strftime("%d.%m"), time, room) if x)
+    return f"{EVENT_NAMES[kind]} {when}", " ".join(x for x in (f"{name}: {place}.", need) if x)

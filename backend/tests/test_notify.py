@@ -75,7 +75,7 @@ def test_push_api_and_scheduler():
         c.post("/api/auth/register", json={"login": "pushuser", "password": "1234"})
         key = c.get("/api/push/key").json()["key"]
         assert len(key) == 87 and key == c.get("/api/push/key").json()["key"]  # 65 байт в base64url
-        assert c.get("/api/notify/prefs").json() == {"enabled": False, "digest_time": "09:00", "tz": "UTC", "weekends": True, "skip_secured": True, "big_lead": 5, "evening": True, "evening_time": "20:00", "wait_days": 14, "overload": True, "devices": 0, "mute_until": None}
+        assert c.get("/api/notify/prefs").json() == {"enabled": False, "digest_time": "09:00", "tz": "UTC", "weekends": True, "skip_secured": True, "big_lead": 5, "evening": True, "evening_time": "20:00", "wait_days": 14, "overload": True, "ev_on": True, "ev_consult": True, "ev_credit": True, "ev_exam": True, "ev_lead": "7,3,1,0", "devices": 0, "mute_until": None}
         assert c.post("/api/push/test").status_code == 400
         sub = {"endpoint": "https://push.example/abc", "keys": {"p256dh": "k" * 20, "auth": "a" * 10}}
         assert c.post("/api/push/subscribe", json=sub).json() == {"devices": 1}

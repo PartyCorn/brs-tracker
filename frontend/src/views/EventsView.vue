@@ -14,10 +14,10 @@ import { useUi } from '@/stores/ui'
 const data = useData()
 const ui = useUi()
 const day = ref<string | null>(null) // выбранный день на ленте
-const KINDS = [{ v: 'all', l: 'Всё' }, { v: 'km', l: 'КМ' }, { v: 'task', l: 'Задания' }] as const
+const KINDS = [{ v: 'all', l: 'Всё' }, { v: 'km', l: 'КМ' }, { v: 'task', l: 'Задания' }, { v: 'ev', l: 'Контроль' }] as const
 const openState = reactive<Record<string, boolean>>({})
 
-const all = computed(() => buildItems(data.subjects, data.kms, data.tasks, { ...prefs, subject: null }))
+const all = computed(() => buildItems(data.subjects, data.kms, data.tasks, { ...prefs, subject: null }, data.events))
 const items = computed(() => all.value.filter((e) => prefs.subject === null || e.subjectId === prefs.subject))
 const subjectChips = computed(() => data.statsList.map((e) => ({ id: e.subject.id, name: e.subject.name, color: all.value.find((i) => i.subjectId === e.subject.id)?.color ?? '#6b7280' })))
 
@@ -111,6 +111,7 @@ const pickDay = (d: string) => { day.value = day.value === d ? null : d }
 const pickSubject = (id: number | null) => { prefs.subject = prefs.subject === id ? null : id }
 function open(e: EvItem) {
   if (e.kind === 'km') ui.open('kmForm', { subjectId: e.subjectId, id: e.id })
+  else if (e.kind === 'ev') ui.open('eventForm', { id: e.id })
   else ui.open('taskForm', { id: e.id })
 }
 </script>

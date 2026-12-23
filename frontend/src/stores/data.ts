@@ -5,7 +5,7 @@ import { byImportance, calcSubject, kmBad, kmTaskDates } from '@/lib/calc'
 import { cached, flush, save, sync } from '@/lib/offline'
 import { useUi } from '@/stores/ui'
 import { fact, facts } from '@/lib/facts'
-import type { Km, KmIn, Semester, Subject, SubjectIn, Task, TaskIn } from '@/types'
+import type { Km, KmIn, Semester, Subject, SubjectEvent, SubjectEventIn, SubjectIn, Task, TaskIn } from '@/types'
 
 async function upsert<T extends { id: number }>(list: Ref<T[]>, path: string, body: object, id?: number, query = ''): Promise<T> {
   const r = id ? await api<T>('PUT', `${path}/${id}`, body) : await api<T>('POST', path + query, body)
@@ -17,10 +17,10 @@ async function upsert<T extends { id: number }>(list: Ref<T[]>, path: string, bo
 
 export const taskBody = (t: Task): TaskIn => ({
   subject_id: t.subject_id, km_id: t.km_id, title: t.title, start: t.start, deadline: t.deadline, done: t.done, star: t.star, note: t.note,
-  prep: t.prep, lead: t.lead, remind_at: t.remind_at,
+  prep: t.prep, lead: t.lead, remind_at: t.remind_at, event_id: t.event_id,
 })
 export const kmBody = (k: Km): KmIn => {
-  const { id: _id, prep_eff: _p, ...rest } = k
+  const { id: _id, prep_eff: _p, deadline_auto: _a, ...rest } = k
   return rest
 }
 
@@ -30,6 +30,7 @@ export const useData = defineStore('data', () => {
   const kms = ref<Km[]>([])
   const tasks = ref<Task[]>([])
   const loaded = ref(false)
+  const events = ref<SubjectEvent[]>([]) // консультации, зачёты и экзамены дисциплин
   const semesters = ref<Semester[]>(cached<Semester[]>('brs.sems', [])) // прошлые семестры
   const viewing = ref<number | null>(null) // null: текущий семестр, иначе id архивного
   const viewName = computed(() => semesters.value.find((x) => x.id === viewing.value)?.name ?? '')
@@ -54,7 +55,7 @@ export const useData = defineStore('data', () => {
   const touch = () => { if (viewing.value !== null) fact('rat') }
 
   async function load() {
-    type D = { subjects: Subject[]; kms: Km[]; tasks: Task[] }
+    type D = { subjects: Subject[]; kms: Km[]; tasks: Task[]; events?: SubjectEvent[] }
     const queued = sync.queue.length
     await flush((m) => useUi().toast(m))
     if (queued && !sync.queue.length) fact('offline') // правки, сделанные без сети, дошли до сервера
@@ -66,6 +67,7 @@ export const useData = defineStore('data', () => {
     subjects.value = d.subjects
     kms.value = d.kms
     tasks.value = d.tasks
+    events.value = d.events ?? []
     loaded.value = true
   }
 
@@ -81,7 +83,7 @@ export const useData = defineStore('data', () => {
     try { await load() } catch (e) { viewing.value = prev; throw e }
   }
 
-  watch([subjects, kms, tasks], () => viewing.value === null && save('brs.data', { subjects: subjects.value, kms: kms.value, tasks: tasks.value }), { deep: true })
+  watch([subjects, kms, tasks, events], () => viewing.value === null && save('brs.data', { subjects: subjects.value, kms: kms.value, tasks: tasks.value, events: events.value }), { deep: true })
 
   const saveSubject = (body: SubjectIn, id?: number) => (touch(), upsert(subjects, '/api/subjects', body, id, inSem()))
   async function removeSubject(id: number) {
@@ -108,7 +110,7 @@ export const useData = defineStore('data', () => {
     noticeWaited(prevList, [km])
     if (before?.bad && before.got !== null && km.got !== null && km.got > before.got) fact('redo')
     if (!old && opts.createTask) {
-      await saveTask({ subject_id: km.subject_id, km_id: km.id, title: km.title, ...kmTaskDates(km), done: false, star: false, note: '', prep: km.prep, lead: km.lead, remind_at: null })
+      await saveTask({ subject_id: km.subject_id, km_id: km.id, title: km.title, ...kmTaskDates(km), done: false, star: false, note: '', prep: km.prep, lead: km.lead, remind_at: null, event_id: null })
     }
     if (old) {
       // связанные задачи подтягивают сроки, статус и подготовку КМ
@@ -147,12 +149,35 @@ export const useData = defineStore('data', () => {
     else if (t.done && km.status === 'done' && km.got === null) await saveKm({ ...kmBody(km), status: 'open' }, km.id)
   }
 
+  /** Консультация, зачёт или экзамен: у дисциплины одно событие каждого вида, повтор правит имеющееся. */
+  async function saveEvent(body: SubjectEventIn, id?: number) {
+    const was = id ? events.value.find((e) => e.id === id)?.day : undefined
+    const saved = await api<SubjectEvent>(id ? 'PUT' : 'POST', id ? `/api/events/${id}` : '/api/events', body)
+    if (was && was !== saved.day) tasks.value.forEach((t) => { // задачи к событию едут за его датой, как на сервере
+      if (t.event_id !== id) return
+      if (t.deadline === was) t.deadline = saved.day
+      if (t.start === was) t.start = saved.day
+    })
+    const i = events.value.findIndex((e) => e.id === saved.id)
+    if (i >= 0) events.value.splice(i, 1, saved)
+    else events.value.push(saved)
+    events.value.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : a.id - b.id))
+    return saved
+  }
+  async function removeEvent(id: number) {
+    await api('DELETE', `/api/events/${id}`)
+    events.value = events.value.filter((e) => e.id !== id)
+    tasks.value.forEach((t) => { if (t.event_id === id) t.event_id = null })
+  }
+  const eventsOf = (subjectId: number) => events.value.filter((e) => e.subject_id === subjectId)
+
   /** Новый семестр: текущие данные уходят в архив, список становится пустым. */
   async function resetSemester() {
     await api('POST', '/api/reset')
     subjects.value = []
     kms.value = []
     tasks.value = []
+    events.value = []
     await loadSemesters()
   }
   async function renameSemester(id: number, name: string) {
@@ -176,5 +201,5 @@ export const useData = defineStore('data', () => {
     await loadSemesters()
   }
 
-  return { loaded, semesters, viewing, viewName, loadSemesters, view, renameSemester, restoreSemester, removeSemester, subjects, kms, tasks, statsList, rank, load, saveSubject, removeSubject, saveKm, removeKm, reorderKms, saveTask, removeTask, toggleTask, resetSemester }
+  return { loaded, events, saveEvent, removeEvent, eventsOf, semesters, viewing, viewName, loadSemesters, view, renameSemester, restoreSemester, removeSemester, subjects, kms, tasks, statsList, rank, load, saveSubject, removeSubject, saveKm, removeKm, reorderKms, saveTask, removeTask, toggleTask, resetSemester }
 })

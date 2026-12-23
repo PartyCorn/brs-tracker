@@ -98,6 +98,7 @@ class KmOut(KmIn, ORM):
     id: int
     pulse_id: str = ""  # связана с Пульсом МИРЭА
     pulse_url: str = ""  # страница работы в СДО
+    deadline_auto: bool = False  # срок «хочу сдать» поставлен по расписанию
     grader: str = ""  # кто проверил
     checked_at: datetime | None = None  # когда проверил
     feedback: str = ""  # комментарий проверяющего
@@ -122,6 +123,7 @@ class TaskIn(BaseModel):
     prep: Prep = "auto"
     lead: int | None = Field(None, ge=1, le=60)
     remind_at: str | None = LocalDateTime
+    event_id: int | None = None  # консультация, зачёт или экзамен дисциплины
 
 
 class TaskOut(TaskIn, ORM):
@@ -139,10 +141,27 @@ class OrderIn(BaseModel):
     ids: list[int]
 
 
+EventKind = Literal["consult", "credit", "course", "exam"]
+
+
+class EventIn(BaseModel):
+    subject_id: int
+    kind: EventKind
+    day: date
+    time: str = Field("", pattern=r"^(([01]\d|2[0-3]):[0-5]\d)?$")
+    room: str = Field("", max_length=60)
+
+
+class EventOut(EventIn, ORM):
+    id: int
+    auto: bool = True  # дата из расписания Пульса
+
+
 class DataOut(BaseModel):
     subjects: list[SubjectOut]
     kms: list[KmOut]
     tasks: list[TaskOut]
+    events: list[EventOut] = []
 
 
 class PrefsIn(BaseModel):
@@ -158,6 +177,16 @@ class PrefsIn(BaseModel):
 
     wait_days: int = Field(14, ge=0, le=60)
     overload: bool = True
+    ev_on: bool = True  # консультации, зачёты и экзамены
+    ev_consult: bool = True
+    ev_credit: bool = True
+    ev_exam: bool = True
+    ev_lead: str = Field("7,3,1,0", pattern=r"^\d{1,2}(,\d{1,2}){0,5}$")  # за сколько дней напомнить
+
+    @field_validator("ev_lead")
+    @classmethod
+    def _lead(cls, v: str) -> str:
+        return ",".join(str(n) for n in sorted({int(x) for x in v.split(",")}, reverse=True))
 
 
 class PrefsOut(PrefsIn):

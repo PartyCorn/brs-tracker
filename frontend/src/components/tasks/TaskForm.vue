@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import BottomSheet from '@/components/ui/BottomSheet.vue'
 import DoneButton from '@/components/ui/DoneButton.vue'
 import DateField from '@/components/ui/DateField.vue'
@@ -12,16 +12,34 @@ import ToggleRow from '@/components/ui/ToggleRow.vue'
 import { fmtDateTime } from '@/lib/dates'
 import { taskBody, useData } from '@/stores/data'
 import { useUi } from '@/stores/ui'
-import type { Opt, TaskIn } from '@/types'
+import { fmtShort } from '@/lib/dates'
+import { EV_TO, evLeft } from '@/lib/subjectEvents'
+import type { Opt, SubjectEvent, TaskIn } from '@/types'
 
-const p = defineProps<{ id?: number; subjectId?: number }>()
+const p = defineProps<{ id?: number; subjectId?: number; eventId?: number }>()
 const data = useData()
 const ui = useUi()
 const old = data.tasks.find((t) => t.id === p.id)
 const form = reactive<TaskIn>(
   old ? taskBody(old)
-    : { subject_id: p.subjectId ?? null, km_id: null, title: '', start: null, deadline: null, done: false, star: false, note: '', prep: 'auto', lead: null, remind_at: null },
+    : { subject_id: p.subjectId ?? null, km_id: null, title: '', start: null, deadline: null, done: false, star: false, note: '', prep: 'auto', lead: null, remind_at: null, event_id: null },
 )
+
+// консультации, зачёты и экзамены дисциплины: срок задачи можно привязать к дате события, тогда он поедет за ней
+const upcoming = computed(() => (form.subject_id === null ? [] : data.eventsOf(form.subject_id).filter((e) => evLeft(e) >= 0)))
+function pickEvent(e: SubjectEvent) {
+  if (form.event_id === e.id) { form.event_id = null; return }
+  form.event_id = e.id
+  form.deadline = e.day
+}
+watch(() => form.deadline, (d) => { // своя дата отвязывает задачу от события
+  const e = data.events.find((x) => x.id === form.event_id)
+  if (e && d !== e.day) form.event_id = null
+})
+if (!old && p.eventId) {
+  const e = data.events.find((x) => x.id === p.eventId)
+  if (e) { form.subject_id = e.subject_id; form.event_id = e.id; form.deadline = e.day }
+}
 
 const subjectOpts = computed<Opt[]>(() => [{ value: null, label: 'Без дисциплины' }, ...data.subjects.map((s) => ({ value: s.id, label: s.name }))])
 // КМ показываем только выбранной дисциплины, а без неё все с группами
@@ -35,6 +53,8 @@ const setSubject = (v: string | number | null) => {
   form.subject_id = v as number | null
   const km = data.kms.find((k) => k.id === form.km_id)
   if (km && km.subject_id !== form.subject_id) form.km_id = null
+  const ev = data.events.find((x) => x.id === form.event_id)
+  if (ev && ev.subject_id !== form.subject_id) form.event_id = null
 }
 const setKm = (v: string | number | null) => {
   form.km_id = v as number | null
@@ -73,6 +93,9 @@ async function remove() {
     <FormGroup title="Сроки">
       <DateField v-model="form.start" label="Начать с" hint="необязательно" />
       <DateField v-model="form.deadline" label="Срок" />
+      <div v-if="upcoming.length" class="evpick">
+        <button v-for="e in upcoming" :key="e.id" type="button" :class="{ on: form.event_id === e.id }" @click="pickEvent(e)">К {{ EV_TO[e.kind] }} · {{ fmtShort(e.day) }}</button>
+      </div>
     </FormGroup>
     <PrepFields v-model:prep="form.prep" v-model:lead="form.lead" />
     <FormGroup title="Напоминание" hint="Придёт уведомлением в это время. Уведомления включаются в настройках."><DateTimeField v-model="form.remind_at" label="Напомнить" /></FormGroup>
@@ -82,4 +105,7 @@ async function remove() {
   </BottomSheet>
 </template>
 
-<style scoped>.del { margin-top: 1rem; } .info { margin-top: 1rem; font-size: .8rem; text-align: center; }</style>
+<style scoped>.evpick { display: flex; gap: .4rem; flex-wrap: wrap; padding: .6rem .9rem; }
+.evpick button { padding: .35rem .8rem; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--line); font-size: .8rem; font-weight: 600; color: var(--muted); }
+.evpick button.on { background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--primary); border-color: transparent; }
+.del { margin-top: 1rem; } .info { margin-top: 1rem; font-size: .8rem; text-align: center; }</style>

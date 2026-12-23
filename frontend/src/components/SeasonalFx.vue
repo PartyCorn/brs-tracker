@@ -172,7 +172,11 @@ function onScroll(e: Event) {
   sv = clamp(sv - clamp(el.scrollTop - prev, -90, 90) * .28, -14, 14)
 }
 const ORDER = ['subjects', 'tasks', 'events']
-watch(() => ui.tab, (n, o) => { wx = clamp(wx - Math.sign(ORDER.indexOf(n) - ORDER.indexOf(o)) * 6, -9, 9) }) // порыв против движения
+// порыв против движения; чем ближе вкладки, тем он слабее: соседняя даёт половину, крайняя через одну полную силу
+watch(() => ui.tab, (n, o) => {
+  const step = ORDER.indexOf(n) - ORDER.indexOf(o)
+  wx = clamp(wx - Math.sign(step) * 6 * Math.abs(step) / (ORDER.length - 1), -9, 9)
+})
 
 function size() {
   w = innerWidth; h = innerHeight; dpr = Math.min(2, devicePixelRatio || 1)

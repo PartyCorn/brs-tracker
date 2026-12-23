@@ -8,6 +8,7 @@ import { openTarget, parseTarget } from '@/lib/nav'
 import SeasonalFx from '@/components/SeasonalFx.vue'
 import InboxSheet from '@/components/InboxSheet.vue'
 import SemestersSheet from '@/components/SemestersSheet.vue'
+import EventForm from '@/components/subjects/EventForm.vue'
 import AwardsSheet from '@/components/AwardsSheet.vue'
 import { startParty } from '@/lib/party'
 import { setApiHandlers } from '@/api'
@@ -42,7 +43,7 @@ const ui = useUi()
 const sheets: Record<SheetName, any> = {
   subject: SubjectSheet, subjectForm: SubjectForm, kmForm: KmForm, taskForm: TaskForm,
   picker: PickerSheet, settings: SettingsSheet, eventsSettings: EventsSettings, notify: NotifySheet, pulse: PulseSheet,
-  whatsNew: WhatsNewSheet, password: PasswordSheet, users: UsersSheet, wrapped: WrappedSheet, awards: AwardsSheet, inbox: InboxSheet, semesters: SemestersSheet,
+  whatsNew: WhatsNewSheet, password: PasswordSheet, users: UsersSheet, wrapped: WrappedSheet, awards: AwardsSheet, inbox: InboxSheet, semesters: SemestersSheet, eventForm: EventForm,
 }
 const tabs: { id: Tab; label: string; icon: any }[] = [
   { id: 'subjects', label: 'Дисциплины', icon: LayoutGrid },

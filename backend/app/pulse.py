@@ -10,7 +10,7 @@ import dataclasses
 import logging
 import secrets
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from pymirea import AuthChallenge, Config, MireaAuth, SessionCrypto, configure
@@ -76,6 +76,7 @@ class PulseData:
     subjects: list[PulseSubject]
     student_id: str
     cookies: dict  # сессия после запросов: pymirea мог обновить cookie
+    lessons: list | None = None  # пары на ближайшие недели; None: расписание не спрашивали, остаётся прежнее
 
 
 def _log_request(info: dict) -> None:
@@ -200,7 +201,10 @@ async def fetch(db: Session, account) -> PulseData:
     _setup(db)
     g = MireaGrades(cookies)
     try:
-        return await _fetch(g)
+        data = await _fetch(g)
+        data.lessons = await _schedule(g, account)
+        data.cookies = g.session_cookies
+        return data
     finally:
         await g.close()
 
@@ -247,6 +251,61 @@ async def _fetch(g: MireaGrades) -> PulseData:
 
     await asyncio.gather(*(load(ps) for ps in subjects))
     return PulseData(subjects=subjects, student_id=student_id, cookies=g.session_cookies)
+
+
+async def _schedule(g: MireaGrades, account) -> list | None:
+    """Расписание до конца сессии: для сроков в день пары и для консультаций, зачётов и экзаменов.
+
+    Пульс отдаёт один день за запрос, поэтому ближние две недели обновляем каждые несколько часов,
+    а дальние (до конца февраля или июля) раз в сутки и кусками. Сбой расписания не должен ломать баллы.
+    Возвращает полный список пар или None, если ничего не обновилось.
+    """
+    from . import schedule
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    today = datetime.now(schedule.MZ).date()
+    near_end = today + timedelta(days=schedule.NEAR_DAYS)
+    stored = schedule.load(account.schedule)
+    due_near = not account.sched_at or not stored or now - account.sched_at >= timedelta(hours=schedule.NEAR_HOURS)
+    due_far = not account.sched_far_at or now - account.sched_far_at >= timedelta(hours=schedule.FAR_HOURS)
+    if not due_near and not due_far:
+        return None
+
+    async def grab(start: date, days: int) -> list | None:
+        try:
+            res = await g.get_schedule(days=days, start_date=start)
+        except Exception:
+            log.info("Пульс: расписание не получено", exc_info=True)
+            return None
+        if not res.success or res.lessons is None:
+            log.info("Пульс: расписание не получено: %s", res.message)
+            return None
+        return schedule.from_pymirea(res.lessons)
+
+    keep = [x for x in stored if x.day >= today]  # прошедшее не нужно
+    changed = False
+    if due_near:
+        fresh = await grab(today, schedule.NEAR_DAYS)
+        if fresh is not None:
+            keep = [x for x in keep if x.day >= near_end] + fresh
+            account.sched_at = now
+            changed = True
+    if due_far:
+        end = schedule.horizon_end(today)
+        start, done = near_end, True
+        while start <= end:
+            days = min(schedule.CHUNK, (end - start).days + 1)
+            fresh = await grab(start, days)
+            if fresh is None:
+                done = False
+                break
+            stop = start + timedelta(days=days)
+            keep = [x for x in keep if not (start <= x.day < stop)] + fresh
+            changed = True
+            start = stop
+        if done:
+            account.sched_far_at = now
+    return sorted(keep, key=lambda x: (x.day, x.time)) if changed else None
 
 
 def _uuid(g: MireaGrades, value: str) -> bool:

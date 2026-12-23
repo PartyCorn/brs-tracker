@@ -46,8 +46,9 @@ export interface Km {
   checked_at: string | null // когда поставили оценку
   feedback: string // комментарий проверяющего
   wait_since: string | null // с какого дня ждёт оценку
+  deadline_auto: boolean // срок «хочу сдать» поставлен по расписанию Пульса
 }
-export type KmIn = Omit<Km, 'id' | 'prep_eff' | 'pulse_id' | 'pulse_url' | 'grader' | 'checked_at' | 'feedback' | 'wait_since'>
+export type KmIn = Omit<Km, 'id' | 'prep_eff' | 'pulse_id' | 'pulse_url' | 'grader' | 'checked_at' | 'feedback' | 'wait_since' | 'deadline_auto'>
 
 export interface Task {
   id: number
@@ -63,10 +64,24 @@ export interface Task {
   prep_eff: Exclude<Prep, 'auto'>
   lead: number | null
   remind_at: string | null // местное время YYYY-MM-DDTHH:MM
+  event_id: number | null // к консультации, зачёту или экзамену: срок идёт за датой события
   created_at: string
   updated_at: string
 }
 export type TaskIn = Omit<Task, 'id' | 'created_at' | 'updated_at' | 'prep_eff'>
+
+/** Консультация, зачёт или экзамен дисциплины: дату берёт расписание Пульса, человек может поправить. */
+export type EvKind = 'consult' | 'credit' | 'course' | 'exam'
+export interface SubjectEvent {
+  id: number
+  subject_id: number
+  kind: EvKind
+  day: string
+  time: string // HH:MM или пусто
+  room: string
+  auto: boolean // дата из расписания
+}
+export type SubjectEventIn = Omit<SubjectEvent, 'id' | 'auto'>
 
 /** Дисциплина Пульса из последней синхронизации и что с ней делать. */
 export interface PulseDiscipline {
@@ -117,6 +132,11 @@ export interface NotifPrefs {
   evening: boolean
   evening_time: string
   wait_days: number
+  ev_on: boolean // консультации, зачёты и экзамены
+  ev_consult: boolean
+  ev_credit: boolean
+  ev_exam: boolean
+  ev_lead: string // за сколько дней, через запятую
   overload: boolean
   devices: number
   mute_until?: string | null

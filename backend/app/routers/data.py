@@ -5,10 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import semesters
+from .. import semesters, subject_events
 from ..db import get_db
-from ..models import Km, PulseAccount, Semester, Subject, Task, User
-from ..schemas import DataOut, KmIn, KmOut, OrderIn, SubjectIn, SubjectOut, TaskIn, TaskOut
+from ..models import Km, PulseAccount, Semester, Subject, SubjectEvent, Task, User
+from ..schemas import DataOut, EventIn, EventOut, KmIn, KmOut, OrderIn, SubjectIn, SubjectOut, TaskIn, TaskOut
 from ..security import current_user
 
 router = APIRouter(prefix="/api", tags=["data"])
@@ -43,7 +43,10 @@ def get_data(sem: int | None = Query(None), db: Session = Depends(get_db), user:
 
     def rows(m):
         return db.scalars(select(m).where(m.user_id == user.id, m.semester_id == sem if sem else m.semester_id.is_(None)).order_by(m.id)).all()
-    return {"subjects": rows(Subject), "kms": rows(Km), "tasks": rows(Task)}
+    subjects = rows(Subject)
+    ids = [x.id for x in subjects]
+    events = db.scalars(select(SubjectEvent).where(SubjectEvent.user_id == user.id, SubjectEvent.subject_id.in_(ids)).order_by(SubjectEvent.day, SubjectEvent.id)).all() if ids else []
+    return {"subjects": subjects, "kms": rows(Km), "tasks": rows(Task), "events": events}
 
 
 @router.post("/reset")
@@ -52,7 +55,8 @@ def reset(db: Session = Depends(get_db), user: User = Depends(current_user)):
     sem = semesters.archive_current(db, user.id)
     acc = db.get(PulseAccount, user.id)
     if acc:  # новый семестр: сопоставление выбираем заново
-        acc.links = acc.last_seen = ""
+        acc.links = acc.last_seen = acc.schedule = ""
+        acc.sched_at = acc.sched_far_at = None
     db.commit()
     return {"ok": True, "semester": sem.id if sem else None}
 
@@ -118,6 +122,8 @@ def km_update(obj_id: int, b: KmIn, db: Session = Depends(get_db), user: User = 
     subject = owned(db, Subject, b.subject_id, user)
     if subject.semester_id != obj.semester_id:
         raise HTTPException(400, "КМ нельзя перенести в дисциплину другого семестра")
+    if b.deadline != obj.deadline:
+        obj.deadline_auto = False  # срок поправил человек: расписание его больше не трогает
     apply(obj, b)
     obj.wait_since = (obj.wait_since or date.today()) if b.status == "wait" else None
     db.commit()
@@ -142,8 +148,13 @@ def check_links(db: Session, b: TaskIn, user: User) -> list[int | None]:
         found.append(owned(db, Subject, b.subject_id, user).semester_id)
     if b.km_id is not None:
         found.append(owned(db, Km, b.km_id, user).semester_id)
+    if b.event_id is not None:
+        ev = owned(db, SubjectEvent, b.event_id, user)
+        if b.subject_id is not None and ev.subject_id != b.subject_id:
+            raise HTTPException(400, "Событие относится к другой дисциплине")
+        found.append(db.get(Subject, ev.subject_id).semester_id)
     if len(set(found)) > 1:
-        raise HTTPException(400, "Дисциплина и КМ из разных семестров")
+        raise HTTPException(400, "Дисциплина, КМ и событие из разных семестров")
     return found
 
 
@@ -172,5 +183,38 @@ def task_update(obj_id: int, b: TaskIn, db: Session = Depends(get_db), user: Use
 @router.delete("/tasks/{obj_id}")
 def task_delete(obj_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     db.delete(owned(db, Task, obj_id, user))
+    db.commit()
+    return {"ok": True}
+
+
+# консультации, зачёты и экзамены дисциплины
+@router.post("/events", response_model=EventOut)
+def event_create(b: EventIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Своё событие: сколько угодно, например две консультации. Такое расписание не дублирует и не меняет."""
+    owned(db, Subject, b.subject_id, user)
+    obj = SubjectEvent(user_id=user.id, auto=False, **b.model_dump())
+    db.add(obj)
+    db.commit()
+    db.refresh(obj)
+    return obj
+
+
+@router.put("/events/{obj_id}", response_model=EventOut)
+def event_update(obj_id: int, b: EventIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    obj = owned(db, SubjectEvent, obj_id, user)
+    if b.subject_id != obj.subject_id:
+        raise HTTPException(400, "Событие нельзя перенести в другую дисциплину")
+    old = obj.day
+    apply(obj, b)
+    obj.auto = False  # правка руками: расписание дату больше не трогает
+    subject_events.shift_tasks(db, obj.id, old, obj.day)
+    db.commit()
+    db.refresh(obj)
+    return obj
+
+
+@router.delete("/events/{obj_id}")
+def event_delete(obj_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    db.delete(owned(db, SubjectEvent, obj_id, user))
     db.commit()
     return {"ok": True}

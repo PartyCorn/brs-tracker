@@ -8,14 +8,14 @@ import asyncio
 import json
 import logging
 import threading
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import inbox, pulse, push
+from . import inbox, pulse, push, schedule, subject_events
 from .db import SessionLocal
-from .models import Km, NotifPrefs, PulseAccount, PushSub, Subject, Task
+from .models import Km, NotifPrefs, PulseAccount, PushSub, Subject, SubjectEvent, Task
 from .pulse_match import match_kms, natural_key, plain_text, same_work
 from .security import utcnow
 
@@ -163,6 +163,72 @@ def _sync_kms(db: Session, uid: int, subject: Subject, works: list, links: dict)
     return touched, len(fresh), len(pairs), merged
 
 
+def class_deadlines(db: Session, uid: int, subject: Subject, names: list[str], lessons: list, today: date) -> int:
+    """Срок «хочу сдать» у работ СДО: день, когда у дисциплины пара, а не конец окна сдачи.
+
+    Своё значение человека не трогаем: меняем только пустое и то, что раньше поставили мы.
+    """
+    days = schedule.class_days(lessons, names)
+    if not days:
+        return 0
+    fetched_until = schedule.horizon_end(today)
+    kms = db.scalars(select(Km).where(
+        Km.user_id == uid, Km.semester_id.is_(None), Km.subject_id == subject.id,
+        Km.pulse_id != "", Km.status == "open", Km.window_end.is_not(None), Km.window_end >= today)).all()
+    changed = 0
+    for km in kms:
+        if km.deadline and not km.deadline_auto:
+            continue
+        day = schedule.class_day_before(days, km.window_end, today, fetched_until)
+        if day is None or day == km.deadline:
+            continue
+        old = _task_dates(km)
+        km.deadline, km.deadline_auto = day, True
+        _sync_tasks(db, km, km.status, old)
+        changed += 1
+    return changed
+
+
+EVENT_NAMES = {"consult": "Консультация", "credit": "Зачёт", "course": "Курсовая", "exam": "Экзамен"}
+
+
+def sync_events(db: Session, uid: int, subject: Subject, names: list[str], lessons: list, today: date) -> list[tuple[SubjectEvent, date | None]]:
+    """Консультация, зачёт и экзамен дисциплины по расписанию. Возвращает события, у которых дата изменилась.
+
+    Правленное человеком не трогаем. Второй пары (date, None) в ответе нет: новые события не шумят.
+    """
+    moved = []
+    mine = db.scalars(select(SubjectEvent).where(SubjectEvent.subject_id == subject.id)).all()
+    manual = {e.kind for e in mine if not e.auto}  # если человек сам задал событие этого вида, расписание его не дублирует
+    have = {e.kind: e for e in mine if e.auto}
+    for kind in EVENT_NAMES:
+        found = schedule.pick_event(lessons, names, kind, today)
+        ev = have.get(kind)
+        if found is None or kind in manual:
+            continue
+        if ev is None:
+            db.add(SubjectEvent(user_id=uid, subject_id=subject.id, kind=kind, day=found.day, time=found.time, auto=True))
+        elif (ev.day, ev.time) != (found.day, found.time):
+            if ev.day != found.day:
+                if ev.day >= today:  # перенесли на другой день
+                    moved.append((ev, ev.day))
+                subject_events.shift_tasks(db, ev.id, ev.day, found.day)
+            ev.day, ev.time = found.day, found.time
+    return moved
+
+
+def notify_moved(db: Session, uid: int, moved: list, subjects: dict, send=push.send, push_on: bool = True) -> int:
+    """«Экзамен перенесли»: ради такого уведомления события и стоит хранить."""
+    sent = 0
+    for ev, was in moved:
+        name = subjects.get(ev.subject_id, "")
+        when = ev.day.strftime("%d.%m") + (f" {ev.time}" if ev.time else "")
+        sent += inbox.deliver(db, uid, _subscribers(db, uid) if push_on else [], f"{EVENT_NAMES[ev.kind]} перенесён",
+                              f"{name}: было {was.strftime('%d.%m')}, теперь {when}",
+                              tag=f"event-{ev.id}", kind="event", target=inbox.tab_target("events"), send=send)
+    return sent
+
+
 def apply(db: Session, account: PulseAccount, data: pulse.PulseData, *, send=push.send) -> dict:
     """Вносит данные Пульса в базу и возвращает, что изменилось."""
     uid = account.user_id
@@ -175,6 +241,7 @@ def apply(db: Session, account: PulseAccount, data: pulse.PulseData, *, send=pus
     new_kms = updated_kms = merged = skipped = 0
     pending: list[str] = []
     synced: set[str] = set()
+    synced_subjects: list[tuple[Subject, list[str]]] = []
     changed: list[tuple[Km, float | None]] = []
     for ps in data.subjects:
         pid = ps.discipline_id
@@ -206,6 +273,7 @@ def apply(db: Session, account: PulseAccount, data: pulse.PulseData, *, send=pus
             if ps.exam > 0:  # ноль значит «экзамен ещё не сдан», а не «ноль баллов»
                 subject.exam = round(ps.exam, 2)
         touched, added, updated, joined = _sync_kms(db, uid, subject, ps.kms, links)
+        synced_subjects.append((subject, [ps.name, subject.name]))
         new_kms += added
         updated_kms += updated
         merged += joined
@@ -213,6 +281,19 @@ def apply(db: Session, account: PulseAccount, data: pulse.PulseData, *, send=pus
         if pid in seen_before and seen_before[pid].get("synced", True):
             changed += [(km, old) for km, old in touched if km.got is not None and km.got != old]
 
+    moved: list = []
+    # расписание: консультации, зачёты, экзамены, сессия и срок в день пары; сбой тут не должен ломать перенос баллов
+    try:
+        today = datetime.now(schedule.MZ).date()
+        if data.lessons is not None:
+            account.schedule = schedule.dump(data.lessons)
+        lessons = schedule.load(account.schedule)
+        if lessons:
+            for subject, names in synced_subjects:
+                moved += sync_events(db, uid, subject, names, lessons, today)
+                class_deadlines(db, uid, subject, names, lessons, today)
+    except Exception:
+        log.exception("Пульс: расписание не применилось")
     account.links = json.dumps(links, ensure_ascii=False)
     # что видел Пульс в этот раз — по этому списку работает сопоставление в настройках
     account.last_seen = json.dumps(
@@ -222,9 +303,11 @@ def apply(db: Session, account: PulseAccount, data: pulse.PulseData, *, send=pus
     )
     db.commit()
     sent = 0
+    if moved and account.last_sync is not None:
+        sent += notify_moved(db, uid, moved, {x.id: x.name for x in subjects}, send, account.push_changes)
     if account.last_sync is not None:  # лента ведётся всегда, push только если не выключен
         if changed:
-            sent = notify(db, uid, changed, send, push_on=account.push_changes)
+            sent += notify(db, uid, changed, send, push_on=account.push_changes)
         appeared = [p for p in pending if p not in seen_before]
         if appeared:
             sent += notify_pending(db, uid, len(appeared), send, push_on=account.push_changes)

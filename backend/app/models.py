@@ -61,6 +61,19 @@ class Subject(Base):
     semester_id: Mapped[int | None] = mapped_column(ForeignKey("semesters.id", **CASCADE), default=None, index=True)  # пусто: текущий семестр
 
 
+class SubjectEvent(Base):
+    """Консультация, зачёт или экзамен дисциплины. Дату берёт расписание Пульса, а человек может поправить."""
+    __tablename__ = "subject_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", **CASCADE), index=True)
+    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id", **CASCADE), index=True)
+    kind: Mapped[str] = mapped_column(String(8))  # consult, credit, exam
+    day: Mapped[date] = mapped_column()
+    time: Mapped[str] = mapped_column(String(5), default="", server_default="")
+    room: Mapped[str] = mapped_column(String(60), default="", server_default="")
+    auto: Mapped[bool] = mapped_column(default=True, server_default="1")  # из расписания; после правки руками расписание дату не трогает
+
+
 class Km(Base):
     """Контрольное мероприятие."""
     __tablename__ = "kms"
@@ -86,6 +99,7 @@ class Km(Base):
     grader: Mapped[str] = mapped_column(String(120), default="", server_default="")  # кто проверил в Пульсе
     checked_at: Mapped[datetime | None] = mapped_column(default=None)  # когда поставили оценку
     feedback: Mapped[str] = mapped_column(Text, default="", server_default="")  # комментарий проверяющего
+    deadline_auto: Mapped[bool] = mapped_column(default=False, server_default="0")  # «когда я хочу сдать» поставил Пульс по расписанию, а не человек
     semester_id: Mapped[int | None] = mapped_column(ForeignKey("semesters.id", **CASCADE), default=None, index=True)  # как у дисциплины
 
 
@@ -104,6 +118,7 @@ class Task(Base):
     prep: Mapped[str] = mapped_column(String(8), default="auto", server_default="normal")  # auto, normal, big, class
     lead: Mapped[int | None] = mapped_column(default=None)
     remind_at: Mapped[str | None] = mapped_column(String(16), default=None)  # местное время YYYY-MM-DDTHH:MM
+    event_id: Mapped[int | None] = mapped_column(ForeignKey("subject_events.id", ondelete="SET NULL"), default=None)  # к какому событию дисциплины, срок идёт за его датой
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
     semester_id: Mapped[int | None] = mapped_column(ForeignKey("semesters.id", **CASCADE), default=None, index=True)  # как у дисциплины или КМ
@@ -138,6 +153,11 @@ class NotifPrefs(Base):
 
 
     mute_until: Mapped[datetime | None] = mapped_column(default=None)  # UTC
+    ev_on: Mapped[bool] = mapped_column(default=True, server_default="1")  # напоминать о консультациях, зачётах и экзаменах
+    ev_consult: Mapped[bool] = mapped_column(default=True, server_default="1")
+    ev_credit: Mapped[bool] = mapped_column(default=True, server_default="1")
+    ev_exam: Mapped[bool] = mapped_column(default=True, server_default="1")
+    ev_lead: Mapped[str] = mapped_column(String(20), default="7,3,1,0", server_default="7,3,1,0")  # за сколько дней напоминать
 
 
 class NotifLog(Base):
@@ -202,4 +222,7 @@ class PulseAccount(Base):
     links: Mapped[str] = mapped_column(Text, default="", server_default="")  # JSON: что делать с дисциплиной Пульса
     last_seen: Mapped[str] = mapped_column(Text, default="", server_default="")  # JSON: дисциплины последней синхронизации
     last_sync: Mapped[datetime | None] = mapped_column(default=None)
+    schedule: Mapped[str] = mapped_column(Text, default="", server_default="")  # JSON: пары на ближайшие недели, см. schedule.py
+    sched_at: Mapped[datetime | None] = mapped_column(default=None)  # когда ближние недели расписания брали из Пульса в последний раз
+    sched_far_at: Mapped[datetime | None] = mapped_column(default=None)  # то же для дальних недель до конца сессии
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

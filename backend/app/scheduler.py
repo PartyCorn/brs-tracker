@@ -6,10 +6,10 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, select
 
-from . import inbox, pulse_sync, push
+from . import inbox, pulse_sync, push, subject_events
 from .db import SessionLocal
-from .models import Km, NotifLog, NotifPrefs, PushSub, Subject, Task
-from .reminders import build_ask, build_digest, build_evening, collect
+from .models import Km, NotifLog, NotifPrefs, PushSub, Subject, SubjectEvent, Task
+from .reminders import build_ask, build_digest, build_evening, build_event_alert, collect, need_points
 
 log = logging.getLogger("brs.scheduler")
 DIGEST_WINDOW = timedelta(hours=3)  # если сервер проспал время сводки, ещё можно догнать
@@ -23,6 +23,7 @@ def tick(now_utc: datetime | None = None, send=push.send) -> int:
     sent = 0
     with SessionLocal() as db:
         db.execute(delete(NotifLog).where(NotifLog.sent_at < now_utc.replace(tzinfo=None) - timedelta(days=30)))
+        subject_events.prune(db, now_utc.date())  # старые зачёты и экзамены не доживают до нового семестра
         for prefs in db.scalars(select(NotifPrefs).where(NotifPrefs.enabled)).all():
             subs = db.scalars(select(PushSub).where(PushSub.user_id == prefs.user_id)).all()
             if prefs.mute_until and prefs.mute_until > now_utc.astimezone(timezone.utc).replace(tzinfo=None):
@@ -69,6 +70,22 @@ def tick(now_utc: datetime | None = None, send=push.send) -> int:
                     if n >= prefs.wait_days and not seen(skey):
                         mark(skey)
                         sent += put("Оценка зависла", f"{k.title}: ждёт уже {n} дн. Стоит уточнить.", tag=f"stale-{k.id}", kind="stale", target=inbox.km_target(k))
+
+            if prefs.ev_on and start <= now < start + DIGEST_WINDOW:
+                # консультации, зачёты и экзамены: за сколько дней, как настроил человек (утром, вместе со сводкой)
+                leads = {int(x) for x in prefs.ev_lead.split(",") if x.strip().isdigit()}
+                on = {"consult": prefs.ev_consult, "credit": prefs.ev_credit, "course": prefs.ev_credit, "exam": prefs.ev_exam}  # курсовая вместе с зачётами
+                subj = {s.id: s for s in rows(Subject)}
+                all_kms = rows(Km)
+                for ev in db.scalars(select(SubjectEvent).where(SubjectEvent.user_id == prefs.user_id)).all():
+                    s = subj.get(ev.subject_id)
+                    n = (ev.day - now.date()).days
+                    ekey = f"ev:{ev.id}:{ev.day}:{n}"
+                    if not s or s.muted or not on.get(ev.kind) or n not in leads or seen(ekey):
+                        continue
+                    mark(ekey)
+                    title, body = build_event_alert(ev.kind, s.name, ev.day, ev.time, ev.room, now.date(), need_points(s, all_kms, ev.kind))
+                    sent += put(title, body, tag=f"event-{ev.id}", kind="event", target=inbox.tab_target("events"))
 
             if prefs.evening:
                 eh, em = map(int, prefs.evening_time.split(":"))
